@@ -4,7 +4,7 @@ OpenGroove is a personal music discovery, internet-radio, and podcast app.
 
 ## Data kept on the device
 
-The app stores playlists, saved and recently played radio stations, podcast subscriptions, cached episode metadata, listening progress and played/unplayed state, saved YouTube video references, and player metadata in a local Room database on the Android device. Existing playlist and radio preferences are copied into that database once. Cached YouTube titles, channel names, thumbnails, availability, and related API metadata are refreshed or removed within 30 days. OpenGroove does not operate an account or synchronization service and does not send this library to the developer.
+The app stores playlists, saved and recently played radio stations, podcast subscriptions, cached episode metadata, listening progress and played/unplayed state, saved YouTube video references, and player metadata in a local Room database on the Android device. Existing playlist and radio preferences are copied into that database once. Saved YouTube links remain until you remove them. The app stops displaying cached YouTube metadata after 30 days. It clears expired fields on launch, while the saved list is active and through periodic local cleanup. Android may defer background work. You can retry a failed metadata refresh or open the original link. OpenGroove does not operate an account or synchronization service and does not send this library to the developer.
 
 ## Optional Home Music
 
@@ -14,9 +14,13 @@ In that case the app uses the saved login at the replacement address. For remote
 access, the app uses HTTPS with Android's standard certificate checks. The
 server URL, username and password are encrypted with an
 Android Keystore key and stored in the app's backup-excluded private directory.
-Disconnect deletes that saved configuration. Queue/playlist entries retain only
-server/account identity and opaque song references, with titles and artist/album
-metadata; authenticated stream URLs and passwords are never stored there.
+Disconnect deletes that saved configuration. The app stores titles,
+artists, albums and opaque account, song and cover identifiers in saved
+queues and playlists. It removes the old Home Music source address when it
+loads a queue or updates the playlist database at startup. These records
+exclude passwords and authenticated URLs. Android backups may include
+listening metadata and older snapshots. Server addresses configured at
+build time are visible in the APK.
 
 Your server receives album requests, search terms, token authentication and audio
 requests, and may retain its own logs or listening records. An HTTPS proxy you
@@ -26,8 +30,27 @@ is unencrypted, including metadata, token authentication and audio; use a dedica
 music password on a trusted LAN, or trusted HTTPS. Token authentication avoids
 sending the raw password but does not make HTTP confidential. No collection is
 uploaded, no audio is cached offline, and no public sharing endpoint is created.
-Home Music metadata is requested only when you use that feature. Audio continues
-through the existing foreground playback service after you leave the screen.
+Android requests the album list when you open Home Music. Restoring a
+paused private queue on the main screen does not start streaming. Opening
+an album or the full player, or starting playback, can request cover images.
+Private covers are kept in memory for the current login. Audio continues
+through the foreground playback service after you leave the screen.
+
+## Local web player
+
+The web player runs on this computer. It serves a fictional preview library and
+original sample clips locally. When you choose Connect, the local process
+receives your playback username and password. It keeps them in memory for up
+to eight hours to generate Navidrome authentication tokens. Signing out ends
+that session. Stopping the server clears all sessions. The browser receives an
+HTTP-only session cookie and stores the interface language in local storage.
+
+The configured server receives authenticated requests for metadata, search,
+artwork and audio. An active browser session loads the library when you open
+the player. The web app keeps the queue, likes, recent tracks and playlists in
+the tab until you sign out or reload. It does not synchronize those lists
+with Android or write audio to an offline library. On shared computers, sign
+out before leaving and decline password saving in the browser.
 
 ## Network requests
 
