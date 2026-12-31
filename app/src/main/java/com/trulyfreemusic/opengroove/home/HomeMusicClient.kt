@@ -80,6 +80,10 @@ internal fun digest(algorithm: String, value: String): String = MessageDigest.ge
 internal fun encodeHome(value: String): String = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 
 internal const val HOME_UNAVAILABLE = "Could not reach Home Music. Check your connection and server address."
+internal const val KIDS_PLAYLIST_NAME = "Kids"
+internal const val KIDS_PLAYLIST_MISSING = "No Kids playlist was found for this account."
+internal const val KIDS_PLAYLIST_AMBIGUOUS = "More than one Kids playlist matches this account."
+internal const val KIDS_PLAYLIST_EMPTY = "This Kids playlist has no playable songs."
 
 class HomeMusicException(val uiMessage: String) : IOException(uiMessage)
 
@@ -91,7 +95,7 @@ class HomeMusicClient(
     private val transport: (String) -> String = ::readHomeJson,
 ) {
     fun url(endpoint: String, parameters: Map<String, String> = emptyMap(), salt: String = randomSalt()): String {
-        require(endpoint in setOf("ping", "getAlbumList2", "getAlbum", "search3", "stream", "getCoverArt"))
+        require(endpoint in setOf("ping", "getAlbumList2", "getAlbum", "search3", "getPlaylists", "getPlaylist", "stream", "getCoverArt"))
         val auth = linkedMapOf(
             "u" to config.username, "t" to digest("MD5", config.password + salt), "s" to salt,
             "v" to "1.16.1", "c" to "OpenGroove", "f" to "json",
@@ -119,6 +123,57 @@ class HomeMusicClient(
         )).optJSONObject("searchResult3") ?: JSONObject()
         return HomeSearchResult(result.albums("album"), result.songs("song"))
     }
+
+    internal fun kidsPlaylistId(): String {
+        val array = request("getPlaylists").optJSONObject("playlists")?.optJSONArray("playlist")
+        val matches = buildList {
+            if (array != null) {
+                for (index in 0 until array.length()) {
+                    val playlist = array.optJSONObject(index) ?: continue
+                    if (!playlist.optString("name").equals(KIDS_PLAYLIST_NAME, ignoreCase = true) || playlist.isNull("id")) continue
+                    val id = playlist.optString("id").takeIf(String::isNotBlank) ?: continue
+                    val owner = playlist.owner()
+                    add(id to owner)
+                }
+            }
+        }
+        val owned = matches.filter { (_, owner) -> config.username.equals(owner, ignoreCase = true) }
+        val candidates = owned.ifEmpty { matches.filter { (_, owner) -> owner.isNullOrBlank() } }
+            .map { (id, _) -> id }.distinct()
+        return when (candidates.size) {
+            0 -> throw HomeMusicException(KIDS_PLAYLIST_MISSING)
+            1 -> candidates.single()
+            else -> throw HomeMusicException(KIDS_PLAYLIST_AMBIGUOUS)
+        }
+    }
+
+    internal fun kidsPlaylist(id: String): List<Track> {
+        val playlist = request("getPlaylist", mapOf("id" to id)).optJSONObject("playlist")
+            ?: throw HomeMusicException("Home Music server rejected the request.")
+        val owner = playlist.owner()
+        if (!playlist.optString("name").equals(KIDS_PLAYLIST_NAME, ignoreCase = true) ||
+            !playlist.isNull("id") && playlist.optString("id") != id ||
+            owner != null && !config.username.equals(owner, ignoreCase = true)
+        ) throw HomeMusicException("The Kids playlist changed. Try again.")
+        return playlist.songs("entry")
+    }
+
+    internal fun kidsVideoAccess(): KidsVideoAccess {
+        val origin = kidsVideoOrigin(config.server) ?: return KidsVideoAccess.EMPTY
+        val proof = kidsVideoProof(config, randomSalt())
+        val headers = mapOf("X-OpenGroove-Auth" to proof)
+        val response = readHomeJson("$origin/og-api/kids/videos", headers, maxChars = 256_000)
+        return KidsVideoAccess.fromJson(origin, JSONObject(response))
+    }
+
+    internal fun kidsVideoTracks(tracks: List<Track>, access: KidsVideoAccess): Set<String> =
+        tracks.filter { resolveId(it.streamUrl, "home-music") in access.ids }.mapTo(mutableSetOf(), Track::id)
+
+    internal fun kidsVideoSource(track: Track): KidsVideoSource =
+        kidsVideoAccess().source(resolveId(track.streamUrl, "home-music"))
+
+    private fun JSONObject.owner(): String? = if (isNull("owner")) null
+        else optString("owner").takeUnless(String::isBlank)
 
     private fun resolveId(reference: String, scheme: String): String {
         val uri = URI(reference)
@@ -166,7 +221,10 @@ class HomeMusicClient(
     private fun JSONObject.songs(key: String): List<Track> = optJSONArray(key)?.let { array ->
         (0 until array.length()).mapNotNull { i -> array.optJSONObject(i)?.let { song ->
             val id = song.optString("id")
-            if (id.isBlank() || song.optBoolean("isDir") || song.optBoolean("isVideo")) null else Track(
+            if (song.isNull("id") || id.isBlank() || song.optBoolean("isDir") || song.optBoolean("isVideo") ||
+                song.optString("type").equals("video", ignoreCase = true) ||
+                song.optString("contentType").startsWith("video/", ignoreCase = true)
+            ) null else Track(
                 id = "home:${config.accountKey}:$id", title = song.optString("title").ifBlank { id },
                 artist = song.optString("artist"), album = song.optString("album"),
                 durationSeconds = song.optInt("duration"), artworkUrl = song.coverReference(), providerName = "Home Music",
@@ -182,13 +240,16 @@ class HomeMusicClient(
 private fun randomSalt(): String = ByteArray(16).apply { SecureRandom().nextBytes(this) }
     .joinToString("") { "%02x".format(it) }
 
-private fun readHomeJson(url: String): String {
+private fun readHomeJson(url: String): String = readHomeJson(url, emptyMap(), 4_000_000)
+
+private fun readHomeJson(url: String, headers: Map<String, String>, maxChars: Int): String {
     val connection = URI(url).toURL().openConnection() as HttpURLConnection
     try {
         connection.connectTimeout = 8_000
         connection.readTimeout = 15_000
         connection.instanceFollowRedirects = false
         connection.setRequestProperty("Accept", "application/json")
+        headers.forEach(connection::setRequestProperty)
         when (connection.responseCode) {
             200 -> Unit
             401, 403 -> throw HomeMusicException("Home Music sign-in failed. Check the account and password.")
@@ -201,7 +262,7 @@ private fun readHomeJson(url: String): String {
             while (true) {
                 val count = reader.read(buffer)
                 if (count < 0) break
-                if (result.length + count > 4_000_000) throw IOException("Metadata too large")
+                if (result.length + count > maxChars) throw IOException("Metadata too large")
                 result.append(buffer, 0, count)
             }
             result.toString()

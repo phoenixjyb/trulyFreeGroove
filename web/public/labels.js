@@ -4,6 +4,9 @@ Library|音乐库|音樂庫
 Liked songs|喜欢的歌曲|喜歡的歌曲
 Recently played|最近播放|最近播放
 Playlists|播放列表|播放清單
+Playlist|播放列表|播放清單
+Play Kids|播放 Kids 儿歌|播放 Kids 兒歌
+This playlist is empty.|此播放列表为空。|此播放清單目前是空的。
 New playlist|新建播放列表|新增播放清單
 Create|创建|建立
 Name|名称|名稱
@@ -45,6 +48,18 @@ Repeat|循环播放|循環播放
 Repeat one|单曲循环|單曲循環
 Pause|暂停|暫停
 Play|播放|播放
+Watch|观看|觀看
+Listen|听歌|聽歌
+Video|视频|影片
+Full screen|全屏|全螢幕
+Exit full screen|退出全屏|離開全螢幕
+Video size|视频尺寸|影片尺寸
+Fit|适应|符合
+Fill|填满|填滿
+Lyrics|歌词|歌詞
+Lyrics on|歌词已开启|歌詞已開啟
+Lyrics off|歌词已关闭|歌詞已關閉
+Could not play this video.|无法播放这个视频。|無法播放這部影片。
 Next|下一首|下一首
 Previous|上一首|上一首
 Back|返回|返回

@@ -46,6 +46,16 @@ the existing Android Media3 service. Disconnect clears credentials and stops an
 active queue containing Home Music. Reconnecting with a different account does
 not grant access to saved references from the previous account.
 
+After connecting, tap **Kids** on Discover or in Home Music to open your
+Navidrome playlist named Kids. Its Play button starts the queue directly.
+The signed-in web player also offers this shortcut on Home. For songs
+paired with a [private MP4](web/README.md#kids-videos), choose **Watch**
+for video or **Listen** for the audio queue. From the video, **Listen**
+continues the song from the current position. In full screen, **Fit**
+keeps the entire picture and **Fill** crops the edges to cover the screen.
+Switch back to Fit to see lyrics near the edges. Play all and the shortcut
+remain audio-only. Standalone Navidrome works without the video add-on.
+
 Credentials are encrypted with Android Keystore and excluded from backup.
 Saved queues contain opaque library references, never authenticated URLs.
 The app restores up to 500 tracks around the current song. A restored private

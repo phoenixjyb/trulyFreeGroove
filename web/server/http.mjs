@@ -1,5 +1,5 @@
 import { createReadStream } from 'node:fs';
-import { realpath, stat } from 'node:fs/promises';
+import { realpath, lstat } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 
@@ -102,13 +102,17 @@ export async function serveStatic(req, res, pathname, root) {
   const type = types.get(extname(relative));
   if (!type) throw new HttpError(404, 'Page not found.');
   let file;
-  let info;
   try {
     file = await realpath(resolve(root, relative));
-    if (file.startsWith(root + sep)) info = await stat(file);
+    if (!file.startsWith(root + sep)) throw new Error();
   } catch {
     throw new HttpError(404, 'Page not found.');
   }
+  await serveFile(req, res, file, type);
+}
+
+export async function serveFile(req, res, file, type) {
+  const info = await lstat(file).catch(() => null);
   if (!info?.isFile()) throw new HttpError(404, 'Page not found.');
 
   const headers = { 'Content-Type': type, 'Content-Length': info.size, 'Accept-Ranges': 'bytes' };

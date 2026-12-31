@@ -104,6 +104,82 @@ class HomeMusicClientTest {
         assertThrows(IllegalArgumentException::class.java) { other.coverUrl(song.artworkUrl) }
     }
 
+    @Test fun kidsPlaylistPrefersOwnedMatchAndPreservesOrderedAudioEntries() {
+        val requests = mutableListOf<String>()
+        val client = HomeMusicClient(config) { url ->
+            val endpoint = URI(url).path.substringAfterLast('/')
+            requests += endpoint
+            when (endpoint) {
+                "getPlaylists.view" -> response("""
+                    "playlists":{"playlist":[
+                        {"id":"shared","name":"Kids","owner":"another"},
+                        {"id":"ownerless","name":"Kids"},
+                        {"id":"wrong-name","name":"Kids for later","owner":"listener"},
+                        {"id":"ordered + 1","name":"KIDS","owner":"Listener"}
+                    ]}
+                """.trimIndent())
+                "getPlaylist.view" -> {
+                    assertEquals("ordered + 1", params(url)["id"])
+                    response("""
+                        "playlist":{"id":"ordered + 1","name":"Kids","owner":"Listener","entry":[
+                            {"id":"b","title":"Second tone"},
+                            {"id":"folder","isDir":true},
+                            {"id":"video","isVideo":true},
+                            {"id":"video-type","type":"video"},
+                            {"id":"video-mime","contentType":"video/mp4"},
+                            {"id":"a","title":"First tone"},
+                            {"id":"b","title":"Second tone"},
+                            {"id":null}
+                        ]}
+                    """.trimIndent())
+                }
+                else -> error("Unexpected endpoint")
+            }
+        }
+        assertTrue(requests.isEmpty())
+        val playlistId = client.kidsPlaylistId()
+        assertEquals(listOf("getPlaylists.view"), requests)
+        val tracks = client.kidsPlaylist(playlistId)
+        assertEquals(listOf("getPlaylists.view", "getPlaylist.view"), requests)
+        assertEquals(listOf("Second tone", "First tone", "Second tone"), tracks.map { it.title })
+        assertEquals(listOf("b", "a", "b"), tracks.map { params(client.streamUrl(it.streamUrl))["id"] })
+        assertTrue(tracks.all { it.playbackMode == PlaybackMode.HOME_LIBRARY })
+    }
+
+    @Test fun kidsPlaylistFallsBackToUniqueOwnerlessMatchAndRejectsAmbiguity() {
+        fun selection(vararg playlists: String) = HomeMusicClient(config) {
+            response("\"playlists\":{\"playlist\":[${playlists.joinToString()}]}")
+        }
+        val other = """{"id":"shared","name":"Kids","owner":"another"}"""
+        val ownerless = """{"id":"ownerless","name":"Kids"}"""
+        val owned = """{"id":"owned","name":"Kids","owner":"listener"}"""
+        assertEquals("ownerless", selection(other, ownerless).kidsPlaylistId())
+        assertEquals(KIDS_PLAYLIST_MISSING, assertThrows(HomeMusicException::class.java) {
+            selection(other).kidsPlaylistId()
+        }.uiMessage)
+        assertEquals(KIDS_PLAYLIST_AMBIGUOUS, assertThrows(HomeMusicException::class.java) {
+            selection(ownerless, """{"id":"another","name":"Kids","owner":null}""").kidsPlaylistId()
+        }.uiMessage)
+        assertEquals(KIDS_PLAYLIST_AMBIGUOUS, assertThrows(HomeMusicException::class.java) {
+            selection(owned, """{"id":"owned2","name":"Kids","owner":"listener"}""").kidsPlaylistId()
+        }.uiMessage)
+    }
+
+    @Test fun kidsPlaylistValidatesDetailIdentityAndAcceptsEmptyEntries() {
+        fun detail(playlist: String) = HomeMusicClient(config) { response("\"playlist\":$playlist") }
+        assertTrue(detail("""{"name":"Kids","id":"owned","owner":"listener","entry":[]}""").kidsPlaylist("owned").isEmpty())
+        assertTrue(detail("""{"name":"Kids"}""").kidsPlaylist("owned").isEmpty())
+        for (wrong in listOf(
+            """{"name":"Kids","id":"other"}""",
+            """{"name":"Kids","owner":"other"}""",
+            """{"name":"Renamed"}""",
+        )) {
+            assertEquals("The Kids playlist changed. Try again.", assertThrows(HomeMusicException::class.java) {
+                detail(wrong).kidsPlaylist("owned")
+            }.uiMessage)
+        }
+    }
+
     @Test fun metadataMapsLargeAndMissingCoversSafely() {
         val client = HomeMusicClient(config) {
             response(""" "albumList2":{"album":[{"id":"a","coverArt":"abc","year":2020},{"id":"b","coverArt":null}]} """)

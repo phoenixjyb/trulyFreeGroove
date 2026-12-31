@@ -8,9 +8,13 @@ const apiRoot = hosted ? '/og-api/' : '/api/'
 const $ = (selector) => document.querySelector(selector)
 const audio = $('#audio'),
   modal = $('#modal'),
+  watchDialog = $('#watchDialog'),
   content = $('#content')
 const queue = new Queue()
 const pageSize = 24
+let kidsTracks = []
+let kidsRequest = 0
+let watching = null
 let session = {},
   likes = [],
   recent = [],
@@ -118,6 +122,8 @@ function handleFailure(e) {
 }
 function resetLibrary(next) {
   generation++
+  kidsTracks = []
+  closeVideo()
   view = null
   content.replaceChildren()
   requestId++
@@ -207,11 +213,41 @@ function navigate(kind, id = '', replace = false) {
   pages[cursor] = { kind, id }
   showPage()
 }
+// Keep the shortcut independent of the featured album and the first catalog page.
+async function showKidsShortcut() {
+  const ticket = ++kidsRequest
+  const slot = $('#kidsShortcut')
+  slot.hidden = true
+  slot.replaceChildren()
+  if (!live() || view.kind !== 'home') return
+  try {
+    const result = await api('kids')
+    if (ticket !== kidsRequest) return
+    kidsTracks = result.available ? result.songs : []
+    if (!result.available) return
+    slot.innerHTML = `<button class="kidsOpen" data-do="kids">
+      <img src="/art/kids.webp" alt="">
+      <span><b>Kids</b><em>${t('Playlist')} · ${kidsCount()}</em></span>
+    </button>${kidsTracks.length ? `<button class="kidsPlay" data-do="playKids" aria-label="${t('Play Kids')}">${icon('play', 23)}<span>${t('Play')}</span></button>` : ''}`
+  } catch (e) {
+    if (ticket !== kidsRequest) return
+    if (e.status === 401) return handleFailure(e)
+    // A temporary playlist lookup failure should not block the rest of Home.
+    slot.innerHTML = `<button class="kidsOpen" data-do="retryKids"><img src="/art/kids.webp" alt=""><span><b>Kids</b><em>${t('Try again')}</em></span></button>`
+  }
+  slot.hidden = false
+}
+function kidsCount() {
+  return kidsTracks.length + ' ' + t(kidsTracks.length === 1 ? 'track' : 'tracks')
+}
+
 function showPage() {
   clearTimeout(searchId)
   modal.close()
+  closeVideo()
   document.body.classList.remove('menu')
   view = pages[cursor]
+  showKidsShortcut()
   $('#search').value = view.kind === 'search' ? view.id : ''
   $('[data-do=back]').disabled = cursor <= 0
   $('[data-do=forward]').disabled = cursor === pages.length - 1
@@ -283,17 +319,25 @@ function cards(items, strip = false) {
 function heading(text, action = '') {
   return `<div class="heading"><h2>${esc(t(text))}</h2>${action}</div>`
 }
+function watchActions(song, index) {
+  return `<div class="watchActions">
+    <button type="button" class="watchAction" data-do="watch:${index}" aria-label="${esc(t('Watch') + ' — ' + song.title)}">${icon('video', 18)}${t('Watch')}</button>
+    <button type="button" class="listenAction" data-do="listen:${index}" aria-label="${esc(t('Listen') + ' — ' + song.title)}">${icon('songs', 17)}${t('Listen')}</button>
+  </div>`
+}
 function trackTable(list, inQueue = false) {
-  return `<div class="tracks">${list
+  const hasVideos = view.kind === 'kids' && list.some((song) => song.hasVideo === true)
+  return `<div class="tracks${hasVideos ? ' tracksWithVideo' : ''}">${list
     .map(
       (s, i) => `
-    <div class="row" data-index="${i}">
+    <div class="row${view.kind === 'kids' && s.hasVideo === true ? ' videoRow' : ''}" data-index="${i}">
       <button class="song" data-do="song:${i}">
         <span class="number">${i + 1}</span>${cover(s)}
         <span class="details"><b>${esc(s.title)}</b><em>${esc(s.artist)}</em></span>
       </button>
       <button class="albumlink" data-do="trackAlbum:${i}" ${s.albumId ? '' : 'disabled'}>${esc(s.album)}</button>
       <span class="duration">${time(s.duration)}</span>
+      ${hasVideos ? (s.hasVideo === true ? watchActions(s, i) : '<div class="watchActions"></div>') : ''}
       ${
         inQueue
           ? `<div class="reorder">${button('up:' + i, 'up', 'Move up', '', i ? '' : 'disabled', 16)}
@@ -357,6 +401,12 @@ function render() {
       !albums.length && !songs.length
         ? empty(t('No results') + ' · ' + t('Try another search.'), 'search')
         : moreButton
+  } else if (kind === 'kids') {
+    songs = kidsTracks.slice()
+    html = `<section class="detail"><span class="cover"><img src="/art/kids.webp" alt=""></span>
+      <div><small>${t('Playlist')}</small><h1>Kids</h1><p>${kidsCount()}</p>
+      ${songs.length ? `<div class="actions">${primary('playAll', 'Play all')}${button('addAlbum', 'listadd', 'Add to queue', 'circle')}</div>` : ''}
+      </div></section>` + (songs.length ? trackTable(songs) : empty('This playlist is empty.', 'songs'))
   } else if (kind === 'album') {
     const a = albums[0]
     html = `<section class="detail">${cover(a)}<div><small>${t('Album')}</small><h1>${esc(a.name)}</h1>
@@ -388,7 +438,11 @@ function highlight() {
   if (!view) return
   document.querySelectorAll('.row').forEach((el) => {
     const i = Number(el.dataset.index)
-    const active = view.kind === 'queue' ? i === queue.index : songs[i]?.id === queue.song?.id
+    const active = view.kind === 'queue'
+      ? i === queue.index
+      : view.kind === 'kids' && songs[queue.index] === queue.song
+        ? i === queue.index
+        : songs[i]?.id === queue.song?.id
     el.classList.toggle('current', active)
     el.querySelector('.number').innerHTML = active && !audio.paused ? icon('wave', 16) : String(i + 1)
   })
@@ -447,7 +501,7 @@ function progress() {
   $('#seek').style.setProperty('--pct', $('#seek').value / 10 + '%')
   $('#seek').setAttribute('aria-valuetext', time(position) + ' / ' + time(duration))
 }
-function loadCurrent(autoplay) {
+function loadCurrent(autoplay, position = 0) {
   audio.pause()
   audio.removeAttribute('src')
   audio.load()
@@ -455,7 +509,7 @@ function loadCurrent(autoplay) {
   status = ''
   player()
   if (view) refreshList()
-  if (autoplay && queue.song) play()
+  if (autoplay && queue.song) play(position)
   if (modal.open && $('#nowPlay')) nowPlaying()
 }
 function prepare() {
@@ -465,10 +519,11 @@ function prepare() {
     : '/audio/' + queue.song.id + '.mp3'
   loaded = true
 }
-async function play() {
-  if (!queue.song) return
+async function play(position = 0) {
+  if (!queue.song || watchDialog.open) return
   if (audio.error) loaded = false
   prepare()
+  if (position > 0) audio.currentTime = position
   status = 'Buffering…'
   playerStatus()
   const current = queue.song
@@ -482,6 +537,9 @@ function playbackError() {
   status = 'Playback failed. Press play to retry.'
   toast(status)
   playerStatus()
+  checkPlaybackSession()
+}
+function checkPlaybackSession() {
   const version = generation
   if (live())
     api('session')
@@ -498,7 +556,12 @@ function advance(dir, ended = false) {
   }
 }
 audio.ontimeupdate = audio.ondurationchange = progress
-audio.onended = () => advance(1, true)
+audio.onended = () => {
+  if (!watchDialog.open) advance(1, true)
+}
+audio.onplay = () => {
+  if (watchDialog.open) audio.pause()
+}
 audio.onwaiting = () => {
   if (!audio.paused) {
     status = 'Buffering…'
@@ -542,6 +605,175 @@ document.addEventListener('change', (e) => {
     loadPage()
   }
 })
+
+function showWatchControls() {
+  if (!watching) return
+  clearTimeout(watching.controlsTimer)
+  watchDialog.classList.remove('watchQuiet')
+  if (watching.immersive && !watching.video.paused && watching.video.readyState >= 3) {
+    watching.controlsTimer = setTimeout(() => watchDialog.classList.add('watchQuiet'), 2600)
+  }
+}
+
+function setWatchImmersive(immersive) {
+  if (!watching) return
+  watching.immersive = immersive
+  watchDialog.classList.toggle('watchImmersive', immersive)
+  const expand = $('[data-do=toggleWatchFullscreen]')
+  expand.title = t(immersive ? 'Exit full screen' : 'Full screen')
+  expand.setAttribute('aria-label', expand.title)
+  $('.watchFullscreenText').textContent = expand.title
+  watching.video.controlsList?.toggle('nofullscreen', immersive || document.fullscreenEnabled === true)
+  $('.watchFullscreenIcon').innerHTML = icon(immersive ? 'collapse' : 'expand', 19)
+  showWatchControls()
+}
+
+async function enterWatchFullscreen() {
+  const current = watching
+  if (!current || current.immersive) return
+  setWatchImmersive(true)
+
+  // Browsers without element fullscreen still get a viewport-sized viewer.
+  if (!current.surface.requestFullscreen) return
+  try {
+    await current.surface.requestFullscreen()
+  } catch {
+    return
+  }
+  if (watching !== current || !current.immersive) {
+    if (document.fullscreenElement === current.surface) document.exitFullscreen().catch(() => {})
+    return
+  }
+
+  current.nativeFullscreen = true
+  const orientation = screen.orientation
+  if (orientation?.lock && matchMedia('(pointer: coarse) and (max-width: 900px)').matches) {
+    try {
+      await orientation.lock('landscape')
+      if (watching === current && current.nativeFullscreen) current.orientationLocked = true
+      else orientation.unlock()
+    } catch {
+      // Orientation lock is optional and may be disabled by the device.
+    }
+  }
+}
+
+function finishWatchFullscreen() {
+  if (!watching) return
+  watching.nativeFullscreen = false
+  if (watching.orientationLocked) {
+    screen.orientation.unlock()
+    watching.orientationLocked = false
+  }
+  watchDialog.classList.remove('watchFill')
+  $('[data-do=videoFit]').setAttribute('aria-pressed', 'true')
+  $('[data-do=videoFill]').setAttribute('aria-pressed', 'false')
+  setWatchImmersive(false)
+}
+
+function exitWatchFullscreen() {
+  if (!watching) return
+  const { surface, video } = watching
+  finishWatchFullscreen()
+  if ([surface, video].includes(document.fullscreenElement)) document.exitFullscreen().catch(() => {})
+  if (video.webkitDisplayingFullscreen) video.webkitExitFullscreen?.()
+}
+
+document.addEventListener('fullscreenchange', () => {
+  if (watching?.nativeFullscreen && document.fullscreenElement !== watching.surface) {
+    finishWatchFullscreen()
+  }
+})
+for (const event of ['pointermove', 'pointerdown', 'keydown']) {
+  watchDialog.addEventListener(event, showWatchControls)
+}
+
+function closeVideo() {
+  if (!watching) return
+  exitWatchFullscreen()
+  const { video } = watching
+  watching = null
+  video.pause()
+  video.removeAttribute('src')
+  video.load()
+  watchDialog.close()
+  watchDialog.replaceChildren()
+}
+
+function watchVideo(index) {
+  const song = songs[index]
+  if (!live() || view.kind !== 'kids' || song?.hasVideo !== true) return
+  const position = loaded && queue.song?.id === song.id && !audio.ended ? audio.currentTime : 0
+  audio.pause()
+  closeVideo()
+  watchDialog.innerHTML = `<div id="watchSurface"><div class="dialoghead watchHeader">
+    <h2 id="watchTitle">${esc(song.title)}</h2>
+    <div class="watchTools">
+      <div class="watchSizing" role="group" aria-label="${t('Video size')}">
+        <button type="button" data-do="videoFit" aria-pressed="true">${t('Fit')}</button>
+        <button type="button" data-do="videoFill" aria-pressed="false">${t('Fill')}</button>
+      </div>
+      <button type="button" class="secondary watchFullscreen" data-do="toggleWatchFullscreen" aria-label="${t('Full screen')}" title="${t('Full screen')}">
+        <span class="watchFullscreenIcon">${icon('expand', 19)}</span><span class="watchFullscreenText">${t('Full screen')}</span>
+      </button>
+      ${button('closeVideo', 'close', 'Close')}
+    </div>
+    </div>
+    <video id="watchVideo" playsinline controls preload="metadata" controlslist="nodownload" disablepictureinpicture aria-label="${esc(t('Video'))}"></video>
+    <div class="watchOverlay">
+    <p id="watchStatus" aria-live="polite"></p>
+    <div class="watchFooter">
+      ${song.hasNoLyricsVideo === true ? `<button type="button" class="secondary" data-do="toggleLyrics" aria-label="${t('Lyrics')}" aria-pressed="true">${t('Lyrics on')}</button>` : ''}
+      <button type="button" class="secondary" data-do="retryVideo" hidden>${t('Try again')}</button>
+      ${primary('listenVideo', 'Listen', 'songs')}
+    </div></div></div>`
+  const video = $('#watchVideo')
+  watching = { index, song, video, surface: $('#watchSurface'), lyrics: true }
+  video.addEventListener('loadedmetadata', () => {
+    if (watching?.video === video) $('#watchStatus').textContent = ''
+  })
+  video.addEventListener('error', () => {
+    if (watching?.video !== video) return
+    $('#watchStatus').textContent = t('Could not play this video.')
+    $('[data-do=retryVideo]').hidden = false
+    checkPlaybackSession()
+  })
+  video.addEventListener('play', () => {
+    if (!watchDialog.open || document.hidden) video.pause()
+  })
+  for (const event of ['playing', 'pause', 'ended', 'waiting']) {
+    video.addEventListener(event, showWatchControls)
+  }
+  watchDialog.showModal()
+  setWatchImmersive(false)
+  loadVideo(position)
+}
+
+function loadVideo(position = 0, autoplay = true) {
+  if (!watching || !watchDialog.open) return
+  const { song, video, lyrics } = watching
+  $('#watchStatus').textContent = t('Loading…')
+  $('[data-do=retryVideo]').hidden = true
+  const params = new URLSearchParams({ id: song.id })
+  if (!lyrics) params.set('lyrics', 'off')
+  video.src = apiRoot + 'video?' + params
+  if (position > 0) video.currentTime = position
+  // The user can use the native Play control if the browser declines autoplay.
+  if (autoplay) video.play().catch(() => {})
+}
+
+watchDialog.addEventListener('cancel', (e) => {
+  e.preventDefault()
+  if (watching?.immersive) exitWatchFullscreen()
+  else closeVideo()
+})
+watchDialog.addEventListener('close', () => {
+  if (!watchDialog.open) closeVideo()
+})
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) watching?.video.pause()
+})
+window.addEventListener('pagehide', closeVideo)
 
 function dialog(title, html) {
   modal.innerHTML = `<div class="dialoghead"><h2 id="dialog-title">${esc(title)}</h2>${button('close', 'close', 'Close')}</div>${html}`
@@ -712,6 +944,17 @@ async function action(raw, target) {
       sidebar()
       navigate('home')
       break
+    case 'retryKids':
+      await showKidsShortcut()
+      break
+    case 'playKids':
+      if (!live() || !kidsTracks.length) return
+      queue.replace(kidsTracks)
+      loadCurrent(true)
+      break
+    case 'kids':
+      if (live()) navigate('kids')
+      break
     case 'playlist':
       navigate('playlist', i)
       break
@@ -754,6 +997,50 @@ async function action(raw, target) {
       loadCurrent(true)
       break
     }
+    case 'watch':
+      watchVideo(i)
+      break
+    case 'closeVideo':
+      closeVideo()
+      break
+    case 'toggleWatchFullscreen':
+      if (watching?.immersive) exitWatchFullscreen()
+      else await enterWatchFullscreen()
+      break
+    case 'videoFit':
+    case 'videoFill':
+      watchDialog.classList.toggle('watchFill', op === 'videoFill')
+      $('[data-do=videoFit]').setAttribute('aria-pressed', String(op === 'videoFit'))
+      $('[data-do=videoFill]').setAttribute('aria-pressed', String(op === 'videoFill'))
+      showWatchControls()
+      break
+    case 'retryVideo':
+      loadVideo(watching?.video.currentTime)
+      break
+    case 'toggleLyrics': {
+      if (watching?.song.hasNoLyricsVideo !== true) return
+      const { video } = watching
+      watching.lyrics = !watching.lyrics
+      target.textContent = t(watching.lyrics ? 'Lyrics on' : 'Lyrics off')
+      target.setAttribute('aria-pressed', String(watching.lyrics))
+      loadVideo(video.ended ? 0 : video.currentTime, !video.paused)
+      break
+    }
+    case 'listenVideo': {
+      if (!watching) return
+      const { index, video, song: videoSong } = watching
+      const position = video.ended ? 0 : video.currentTime
+      closeVideo()
+      if (!live() || view.kind !== 'kids' || songs[index] !== videoSong) return
+      queue.replace(songs, index)
+      loadCurrent(true, position)
+      break
+    }
+    case 'listen':
+      if (view.kind !== 'kids' || song?.hasVideo !== true) return
+      queue.replace(songs, i)
+      loadCurrent(true)
+      break
     case 'playAll':
     case 'song':
       if (op === 'song' && view.kind === 'queue') {
@@ -862,7 +1149,7 @@ document.addEventListener('click', (e) => {
   else document.body.classList.remove('menu')
 })
 document.addEventListener('keydown', (e) => {
-  if (modal.open || e.ctrlKey || e.metaKey || e.altKey) return
+  if (modal.open || watchDialog.open || e.ctrlKey || e.metaKey || e.altKey) return
   if (e.key === 'Escape') document.body.classList.remove('menu')
   if (e.target.closest('input,select,textarea')) return
   if (e.key === '/') {

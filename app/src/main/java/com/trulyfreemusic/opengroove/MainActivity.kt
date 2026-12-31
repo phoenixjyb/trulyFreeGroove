@@ -86,6 +86,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -118,6 +119,9 @@ import com.trulyfreemusic.opengroove.home.HomeBanner
 import com.trulyfreemusic.opengroove.localization.uiLabel
 import com.trulyfreemusic.opengroove.home.HomeMusicScreen
 import com.trulyfreemusic.opengroove.home.HomeMusicViewModel
+import com.trulyfreemusic.opengroove.home.KidsPlaylistScreen
+import com.trulyfreemusic.opengroove.home.KidsPlaylistShortcut
+import com.trulyfreemusic.opengroove.home.KidsVideoScreen
 import com.trulyfreemusic.opengroove.model.Track
 import com.trulyfreemusic.opengroove.data.SearchLanguage
 import com.trulyfreemusic.opengroove.localization.UiLanguage
@@ -225,6 +229,8 @@ private fun OpenGrooveApp(viewModel: MainViewModel = viewModel()) {
     val context = LocalContext.current
     val homeViewModel: HomeMusicViewModel = viewModel()
     val homeState by homeViewModel.state.collectAsStateWithLifecycle()
+    val kidsState by homeViewModel.kidsState.collectAsStateWithLifecycle()
+    val browseStateHolder = rememberSaveableStateHolder()
     var showHomeMusic by rememberSaveable { mutableStateOf(false) }
     val uiLanguage = UiLanguagePreferences.current(context)
     val searchState by viewModel.searchState.collectAsStateWithLifecycle()
@@ -458,15 +464,15 @@ private fun OpenGrooveApp(viewModel: MainViewModel = viewModel()) {
         )
     }
 
-    fun playMusicQueue(tracks: List<Track>, requestedIndex: Int = 0) {
+    fun playMusicQueue(tracks: List<Track>, requestedIndex: Int = 0, requestedPositionMs: Long = 0L) {
         val requestedTrack = tracks.getOrNull(requestedIndex) ?: return
+        if (!kidsState.showDetails) homeViewModel.dismissKidsPlaylist()
         if (!requestedTrack.isDirectPlaybackAllowed()) {
             context.openUrl(requestedTrack.sourceUrl)
             return
         }
         val playableTracks = tracks.filter(Track::isDirectPlaybackAllowed)
-        val startIndex = playableTracks.indexOf(requestedTrack)
-        if (playableTracks.isEmpty() || startIndex < 0) return
+        val startIndex = tracks.subList(0, requestedIndex).count(Track::isDirectPlaybackAllowed)
         val activePlayer = player
         if (activePlayer == null) {
             playerError = "The player is still starting. Try again in a moment."
@@ -480,10 +486,11 @@ private fun OpenGrooveApp(viewModel: MainViewModel = viewModel()) {
         showRadioPlayer = false
         showPodcastPlayer = false
         playerError = null
-        positionMs = 0L
         durationMs = requestedTrack.durationSeconds * 1_000L
+        val startPositionMs = requestedPositionMs.takeIf { it in 0 until durationMs } ?: 0L
+        positionMs = startPositionMs
         try {
-            activePlayer.setMediaItems(playableTracks.map(Track::toMediaItem), startIndex, 0L)
+            activePlayer.setMediaItems(playableTracks.map(Track::toMediaItem), startIndex, startPositionMs)
             activePlayer.setPlaybackSpeed(1f)
             activePlayer.prepare()
             activePlayer.play()
@@ -491,6 +498,17 @@ private fun OpenGrooveApp(viewModel: MainViewModel = viewModel()) {
             activePlayer.stop()
             activePlayer.clearMediaItems()
             playerError = "This track cannot be played on this device."
+        }
+    }
+
+    LaunchedEffect(kidsState) {
+        val tracks = homeViewModel.takeKidsPlayback(kidsState)
+        if (tracks.isNotEmpty()) {
+            if (player == null) {
+                homeViewModel.showKidsPlaybackError("The player is still starting. Try again in a moment.")
+            } else {
+                playMusicQueue(tracks)
+            }
         }
     }
 
@@ -748,13 +766,48 @@ private fun OpenGrooveApp(viewModel: MainViewModel = viewModel()) {
 
     fun backFromHomeMusic() {
         when {
+            kidsState.showDetails || kidsState.loading -> homeViewModel.dismissKidsPlaylist()
             homeState.selectedAlbum != null -> homeViewModel.backToList()
             homeState.searching -> homeViewModel.returnToAlbums()
-            else -> showHomeMusic = false
+            else -> {
+                homeViewModel.dismissKidsPlaylist()
+                showHomeMusic = false
+            }
         }
     }
-    BackHandler(enabled = showHomeMusic && !showMusicPlayer && !showRadioPlayer && !showPodcastPlayer) {
+    BackHandler(enabled = (showHomeMusic || kidsState.showDetails || kidsState.loading) &&
+        !showMusicPlayer && !showRadioPlayer && !showPodcastPlayer) {
         backFromHomeMusic()
+    }
+
+    fun openSection(destination: AppSection) {
+        homeViewModel.dismissKidsPlaylist()
+        showHomeMusic = false
+        section = destination
+    }
+
+    val kidsShortcut: @Composable () -> Unit = {
+        KidsPlaylistShortcut(
+            state = kidsState,
+            onOpen = { homeViewModel.loadKidsPlaylist(showDetails = true) },
+            onPlay = { homeViewModel.loadKidsPlaylist(showDetails = false) },
+            onCancel = homeViewModel::dismissKidsPlaylist,
+        )
+    }
+
+    val watchSelection = kidsState.watch
+    if (watchSelection != null) {
+        KidsVideoScreen(
+            track = kidsState.tracks[watchSelection.index],
+            video = watchSelection.video,
+            pauseBackgroundPlayback = { player?.pause() },
+            onBack = homeViewModel::closeKidsWatch,
+            onListen = { watchedPositionMs ->
+                homeViewModel.closeKidsWatch()
+                playMusicQueue(kidsState.tracks, watchSelection.index, watchedPositionMs)
+            },
+        )
+        return
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -803,31 +856,31 @@ private fun OpenGrooveApp(viewModel: MainViewModel = viewModel()) {
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                     NavigationBarItem(
                         selected = section == AppSection.DISCOVER,
-                        onClick = { showHomeMusic = false; section = AppSection.DISCOVER },
+                        onClick = { openSection(AppSection.DISCOVER) },
                         icon = { Icon(Icons.Rounded.Home, contentDescription = null) },
                         label = { Text("Discover") },
                     )
                     NavigationBarItem(
                         selected = section == AppSection.YOUTUBE,
-                        onClick = { showHomeMusic = false; section = AppSection.YOUTUBE },
+                        onClick = { openSection(AppSection.YOUTUBE) },
                         icon = { Icon(Icons.Rounded.SmartDisplay, contentDescription = null) },
                         label = { Text("YouTube") },
                     )
                     NavigationBarItem(
                         selected = section == AppSection.RADIO,
-                        onClick = { showHomeMusic = false; section = AppSection.RADIO },
+                        onClick = { openSection(AppSection.RADIO) },
                         icon = { Icon(Icons.Rounded.Radio, contentDescription = null) },
                         label = { Text("Radio") },
                     )
                     NavigationBarItem(
                         selected = section == AppSection.PODCASTS,
-                        onClick = { showHomeMusic = false; section = AppSection.PODCASTS },
+                        onClick = { openSection(AppSection.PODCASTS) },
                         icon = { Icon(Icons.Rounded.Podcasts, contentDescription = null) },
                         label = { Text("Podcasts") },
                     )
                     NavigationBarItem(
                         selected = section == AppSection.LIBRARY,
-                        onClick = { showHomeMusic = false; section = AppSection.LIBRARY },
+                        onClick = { openSection(AppSection.LIBRARY) },
                         icon = { Icon(Icons.Rounded.LibraryMusic, contentDescription = null) },
                         label = { Text("Library") },
                     )
@@ -850,7 +903,27 @@ private fun OpenGrooveApp(viewModel: MainViewModel = viewModel()) {
                 )
                 .padding(innerPadding),
         ) {
-            if (showHomeMusic) {
+            if (kidsState.showDetails) browseStateHolder.SaveableStateProvider("kids") {
+                KidsPlaylistScreen(
+                    state = kidsState,
+                    activeIndex = if (musicQueue == kidsState.tracks) musicQueueIndex else -1,
+                    onBack = homeViewModel::dismissKidsPlaylist,
+                    onRetry = { homeViewModel.loadKidsPlaylist(showDetails = true) },
+                    onPlay = { tracks, index -> playMusicQueue(tracks, index) },
+                    onWatch = { index ->
+                        val track = kidsState.tracks[index]
+                        val startPositionMs = if (currentTrack?.id == track.id && musicStatus != MusicPlaybackStatus.ENDED) {
+                            player?.currentPosition?.coerceAtLeast(0L) ?: 0L
+                        } else {
+                            0L
+                        }
+                        savePodcastProgress()
+                        player?.pause()
+                        homeViewModel.openKidsWatch(index, startPositionMs)
+                    },
+                    onQueue = { queueTrack = it },
+                )
+            } else if (showHomeMusic) browseStateHolder.SaveableStateProvider("home-music") {
                 LaunchedEffect(homeViewModel) { homeViewModel.onVisit() }
                 HomeMusicScreen(
                     state = homeState,
@@ -865,34 +938,44 @@ private fun OpenGrooveApp(viewModel: MainViewModel = viewModel()) {
                     },
                     onBrowse = homeViewModel::returnToAlbums,
                     onQuery = homeViewModel::setQuery,
-                    onSearch = homeViewModel::search,
-                    onAlbum = homeViewModel::openAlbum,
+                    onSearch = {
+                        homeViewModel.dismissKidsPlaylist()
+                        homeViewModel.search()
+                    },
+                    onAlbum = {
+                        homeViewModel.dismissKidsPlaylist()
+                        homeViewModel.openAlbum(it)
+                    },
                     onMore = homeViewModel::loadMore,
                     onPlay = { tracks, index -> playMusicQueue(tracks, index) },
                     onQueue = { queueTrack = it },
+                    kidsShortcut = kidsShortcut,
                 )
             } else when (section) {
-                AppSection.DISCOVER -> DiscoverScreen(
-                    query = searchState.query,
-                    language = searchState.language,
-                    tracks = searchState.tracks,
-                    isLoading = searchState.isLoading,
-                    error = searchState.error,
-                    jamendoConfigured = viewModel.jamendoConfigured,
-                    uiLanguage = uiLanguage,
-                    onQueryChange = viewModel::setQuery,
-                    onLanguageChange = viewModel::setLanguage,
-                    onUiLanguageChange = { language ->
-                        if (language != uiLanguage) {
-                            (context as? MainActivity)?.let { UiLanguagePreferences.apply(it, language) }
-                        }
-                    },
-                    onSearch = { viewModel.search() },
-                    onPlay = ::play,
-                    onAdd = { addTrack = it },
-                    onQueue = { queueTrack = it },
-                    onOpen = context::openUrl,
-                )
+                AppSection.DISCOVER -> browseStateHolder.SaveableStateProvider("discover") {
+                    DiscoverScreen(
+                        query = searchState.query,
+                        language = searchState.language,
+                        tracks = searchState.tracks,
+                        isLoading = searchState.isLoading,
+                        error = searchState.error,
+                        jamendoConfigured = viewModel.jamendoConfigured,
+                        uiLanguage = uiLanguage,
+                        kidsShortcut = kidsShortcut.takeIf { homeState.configured },
+                        onQueryChange = viewModel::setQuery,
+                        onLanguageChange = viewModel::setLanguage,
+                        onUiLanguageChange = { language ->
+                            if (language != uiLanguage) {
+                                (context as? MainActivity)?.let { UiLanguagePreferences.apply(it, language) }
+                            }
+                        },
+                        onSearch = { viewModel.search() },
+                        onPlay = ::play,
+                        onAdd = { addTrack = it },
+                        onQueue = { queueTrack = it },
+                        onOpen = context::openUrl,
+                    )
+                }
                 AppSection.RADIO -> RadioBrowseScreen(
                     state = radioState,
                     savedStations = savedStations,
@@ -1085,6 +1168,7 @@ private fun DiscoverScreen(
     error: String?,
     jamendoConfigured: Boolean,
     uiLanguage: UiLanguage,
+    kidsShortcut: (@Composable () -> Unit)?,
     onQueryChange: (String) -> Unit,
     onLanguageChange: (SearchLanguage) -> Unit,
     onUiLanguageChange: (UiLanguage) -> Unit,
@@ -1123,7 +1207,9 @@ private fun DiscoverScreen(
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f),
                 fontSize = 16.sp,
             )
-            Spacer(Modifier.height(20.dp))
+        }
+        if (kidsShortcut != null) item(key = "kids-shortcut") { kidsShortcut() }
+        item {
             SearchField(query, onQueryChange, onSearch)
             Spacer(Modifier.height(10.dp))
             LanguageFilters(language, onLanguageChange)

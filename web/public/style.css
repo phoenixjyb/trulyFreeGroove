@@ -1236,3 +1236,310 @@ form .primary {
 .cardPlay:focus-visible {
   opacity: 1;
 }
+
+/* Signed-in Home shortcut. Keep the fox and play button visible at phone widths. */
+#kidsShortcut:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 20px 10px 10px;
+  margin-bottom: 18px;
+  border-radius: 18px;
+  background: radial-gradient(ellipse at top right, #225660, transparent 75%),
+    linear-gradient(100deg, #143e4d, #112438);
+  box-shadow: inset 0 0 0 1px #b3edff1f;
+}
+.kidsOpen {
+  flex: 1;
+  justify-content: flex-start;
+  gap: 18px;
+  border-radius: 12px;
+  text-align: left;
+}
+.kidsOpen img {
+  width: 76px;
+  height: 76px;
+  border-radius: 11px;
+}
+.kidsOpen > span {
+  min-width: 0;
+}
+.kidsOpen b {
+  font-size: 26px;
+  color: #fff3ca;
+  font-weight: 760;
+  line-height: 1.2;
+  letter-spacing: -0.03em;
+}
+.kidsOpen em {
+  margin-top: 3px;
+  color: #c7e4e8;
+}
+.kidsOpen:hover b {
+  color: #ffd47b;
+}
+.kidsPlay {
+  background: #ffcf70;
+  color: #29200e;
+  font-weight: 700;
+  gap: 6px;
+  padding: 0 25px;
+  height: 48px;
+  border-radius: 40px;
+}
+.kidsPlay:hover {
+  background: #ffe4a4;
+  transform: scale(1.03);
+}
+@media (max-width: 620px) {
+  #kidsShortcut:not([hidden]) {
+    margin-bottom: 13px;
+    padding: 9px 14px 9px 9px;
+    gap: 6px;
+    border-radius: 15px;
+  }
+  .kidsOpen {
+    gap: 12px;
+  }
+  .kidsOpen img {
+    width: 62px;
+    height: 62px;
+    border-radius: 9px;
+  }
+  .kidsOpen b {
+    font-size: 21px;
+  }
+  .kidsOpen em {
+    font-size: 12px;
+    white-space: normal;
+    line-height: 1.25;
+  }
+  .kidsPlay {
+    width: 48px;
+    padding: 0;
+    flex: none;
+  }
+  .kidsPlay span {
+    display: none;
+  }
+}
+
+.watchActions,
+.watchFooter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.watchActions {
+  flex: 0 0 206px;
+  justify-content: flex-start;
+}
+.watchAction,
+.listenAction {
+  border: 1px solid transparent;
+  border-radius: 22px;
+  min-height: 44px;
+  padding: 0 14px;
+  gap: 7px;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 650;
+}
+.watchAction {
+  background: #ffcf70;
+  color: #29200e;
+}
+.watchAction:hover {
+  background: #ffe4a4;
+}
+.listenAction {
+  background: #ffffff08;
+  border-color: #ffffff23;
+  color: var(--ink);
+}
+.listenAction:hover {
+  background: #ffffff15;
+}
+#watchDialog {
+  width: min(850px, 94vw);
+  max-height: 94dvh;
+  padding: clamp(12px, 3vw, 24px);
+}
+#watchDialog h2 {
+  font-size: clamp(18px, 3vw, 25px);
+}
+#watchVideo {
+  display: block;
+  width: 100%;
+  max-height: 62dvh;
+  aspect-ratio: 16 / 9;
+  background: #08070b;
+  border-radius: 12px;
+  object-fit: contain;
+}
+#watchStatus {
+  margin: 0;
+}
+#watchStatus:not(:empty) {
+  margin-top: 12px;
+}
+.watchFooter {
+  margin-top: 14px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.watchFooter button[hidden] {
+  display: none;
+}
+.watchFooter .primary,
+.watchFooter .secondary {
+  min-height: 44px;
+}
+@media (max-width: 620px) {
+  .videoRow {
+    flex-wrap: wrap;
+  }
+  .tracksWithVideo .watchActions:empty {
+    display: none;
+  }
+  .videoRow .watchActions {
+    flex-basis: 100%;
+    order: 1;
+    width: 100%;
+    padding-left: 60px;
+    gap: 6px;
+  }
+  .watchAction,
+  .listenAction {
+    padding: 0 12px;
+  }
+}
+
+.watchTools,
+.watchSizing {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.watchTools {
+  flex-shrink: 0;
+}
+.watchTools .icon,
+.watchTools .watchFullscreen,
+.watchSizing button {
+  min-width: 44px;
+  min-height: 44px;
+}
+.watchFullscreenIcon {
+  display: grid;
+  place-items: center;
+}
+.watchTools .watchFullscreen {
+  padding: 0 12px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.watchSizing {
+  display: none;
+}
+.watchImmersive .watchSizing {
+  display: flex;
+}
+.watchSizing button {
+  padding: 0 10px;
+  background: #28252fe8;
+  color: var(--ink);
+  border-radius: 22px;
+  font-size: 13px;
+}
+.watchSizing button[aria-pressed='true'] {
+  background: var(--lav);
+  color: #211430;
+  font-weight: 700;
+}
+#watchDialog.watchImmersive {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  overflow: hidden;
+  background: #000;
+  color: #fff;
+}
+.watchImmersive #watchSurface {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: #000;
+}
+#watchSurface:fullscreen {
+  width: 100%;
+  height: 100%;
+}
+.watchImmersive #watchVideo {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  aspect-ratio: auto;
+  border-radius: 0;
+}
+.watchImmersive.watchFill #watchVideo {
+  object-fit: cover;
+}
+.watchImmersive .watchHeader,
+.watchImmersive .watchOverlay {
+  position: absolute;
+  inset-inline: 0;
+  z-index: 1;
+  margin: 0;
+  padding-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right));
+  transition: opacity 180ms ease;
+}
+.watchImmersive .watchHeader {
+  inset-block-start: 0;
+  padding-block: max(10px, env(safe-area-inset-top)) 16px;
+  background: linear-gradient(#000c, transparent);
+}
+.watchImmersive .watchHeader h2 {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: white;
+}
+.watchImmersive .watchOverlay {
+  inset-block-end: max(55px, calc(45px + env(safe-area-inset-bottom)));
+  padding-block: 12px;
+  pointer-events: none;
+}
+.watchImmersive .watchFooter button {
+  pointer-events: auto;
+}
+.watchImmersive .watchFooter .secondary,
+.watchImmersive .watchTools .watchFullscreen,
+.watchImmersive .watchTools .icon {
+  background: #28252fe8;
+  color: white;
+}
+.watchImmersive #watchStatus:not(:empty) {
+  width: fit-content;
+  padding: 6px 12px;
+  border-radius: 16px;
+  background: #28252fe8;
+}
+.watchImmersive .watchFullscreenText {
+  display: none;
+}
+.watchImmersive.watchQuiet:not(:has(:focus-visible)) .watchHeader,
+.watchImmersive.watchQuiet:not(:has(:focus-visible)) .watchOverlay {
+  opacity: 0;
+  pointer-events: none;
+}
+.watchImmersive.watchQuiet:not(:has(:focus-visible)) .watchFooter button {
+  pointer-events: none;
+}

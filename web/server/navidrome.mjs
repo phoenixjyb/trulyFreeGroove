@@ -23,8 +23,8 @@ export function navidromeOrigin(value) {
 
 // OpenSubsonic specifies a salted MD5 token for compatibility with the existing Navidrome account.
 function endpointUrl(server, endpoint, account, parameters) {
-  const salt = randomBytes(16).toString('hex');
-  const token = createHash('md5').update(account.password + salt, 'utf8').digest('hex');
+  const salt = account.salt ?? randomBytes(16).toString('hex');
+  const token = account.token ?? createHash('md5').update(account.password + salt, 'utf8').digest('hex');
   const url = new URL(server + '/rest/' + endpoint + '.view');
   url.search = new URLSearchParams({
     u: account.username, t: token, s: salt, v: '1.16.1', c: 'OpenGrooveWeb', f: 'json', ...parameters,
@@ -163,9 +163,12 @@ export const albumFields = album => allowedFields(album, [
   'id', 'name', 'artist', 'coverArt', 'songCount', 'year', 'duration', 'artistId',
 ]);
 
-export const songFields = song => (song?.isDir || song?.isVideo ? null : allowedFields(song, [
-  'id', 'title', 'artist', 'album', 'albumId', 'coverArt', 'duration', 'track', 'discNumber', 'year',
-]));
+export function songFields(song) {
+  if (song?.isDir || song?.isVideo || /^video$/i.test(song?.type) || /^video\//i.test(song?.contentType)) return null;
+  return allowedFields(song, [
+    'id', 'title', 'artist', 'album', 'albumId', 'coverArt', 'duration', 'track', 'discNumber', 'year',
+  ]);
+}
 
 export function mapList(items, map) {
   return Array.isArray(items) ? items.map(map).filter(Boolean) : [];

@@ -53,6 +53,7 @@ internal fun HomeMusicScreen(
     onRetry: () -> Unit,
     onPlay: (List<Track>, Int) -> Unit,
     onQueue: (Track) -> Unit,
+    kidsShortcut: @Composable () -> Unit,
 ) {
     var account by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
@@ -128,6 +129,7 @@ internal fun HomeMusicScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             val featured = if (album == null && !state.searching) state.albums.firstOrNull() else null
+            if (album == null && !state.searching) item(key = "kids-shortcut", span = full) { kidsShortcut() }
             if (featured != null) item(span = full) {
                 HomeBanner(Modifier.clickable(enabled = !state.loading) { onAlbum(featured) }) {
                     AlbumIntro(featured, artwork, "Featured album")
@@ -148,30 +150,8 @@ internal fun HomeMusicScreen(
                     }
                 }
                 itemsIndexed(state.songs, key = { _, song -> "song:${song.id}" }, span = { _, _ -> GridItemSpan(maxLineSpan) }) { index, song ->
-                    val active = song.id == currentTrack?.id
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                        .background(if (active) MaterialTheme.colorScheme.primary.copy(alpha = .12f) else Color.Transparent)
-                        .clickable { onPlay(state.songs, index) }.padding(vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        if (album == null) {
-                            HomeCover(artwork, song.artworkUrl, Modifier.size(46.dp).clip(RoundedCornerShape(8.dp)))
-                            Spacer(Modifier.width(10.dp))
-                        } else Box(Modifier.width(34.dp), contentAlignment = Alignment.Center) {
-                            if (active) Icon(Icons.Rounded.GraphicEq, uiLabel("Current track"), tint = MaterialTheme.colorScheme.primary)
-                            else ContentText("${index+1}", fontSize = 13.sp)
-                        }
-                        Column(Modifier.weight(1f)) {
-                            ContentText(song.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            ContentText(listOf(song.artist, song.album).filter(String::isNotBlank).joinToString(" · "),
-                                fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        if (song.durationSeconds > 0) ContentText(
-                            "${song.durationSeconds/60}:${(song.durationSeconds%60).toString().padStart(2,'0')}",
-                            fontSize = 12.sp, modifier = Modifier.padding(start = 6.dp))
-                        IconButton(onClick = { onQueue(song) }) {
-                            Icon(Icons.Rounded.MoreHoriz, uiLabel("Track options"))
-                        }
-                    }
+                    HomeTrackRow(song, index, song.id == currentTrack?.id, album == null, artwork,
+                        onPlay = { onPlay(state.songs, index) }, onQueue = { onQueue(song) })
                 }
             }
             if (album == null && state.albums.isNotEmpty()) {
@@ -199,6 +179,41 @@ internal fun HomeMusicScreen(
             if (state.canLoadMore && album == null) item(span = full) {
                 OutlinedButton(onClick = onMore, enabled = !state.loading) { Text("Load more") }
             }
+        }
+    }
+}
+
+@Composable
+internal fun HomeTrackRow(
+    song: Track,
+    index: Int,
+    active: Boolean,
+    showCover: Boolean,
+    artwork: HomeArtwork?,
+    onPlay: () -> Unit,
+    onQueue: () -> Unit,
+) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+        .background(if (active) MaterialTheme.colorScheme.primary.copy(alpha = .12f) else Color.Transparent)
+        .clickable(onClick = onPlay).padding(vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        if (showCover) {
+            HomeCover(artwork, song.artworkUrl, Modifier.size(46.dp).clip(RoundedCornerShape(8.dp)))
+            Spacer(Modifier.width(10.dp))
+        } else Box(Modifier.width(34.dp), contentAlignment = Alignment.Center) {
+            if (active) Icon(Icons.Rounded.GraphicEq, uiLabel("Current track"), tint = MaterialTheme.colorScheme.primary)
+            else ContentText("${index + 1}", fontSize = 13.sp)
+        }
+        Column(Modifier.weight(1f)) {
+            ContentText(song.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            ContentText(listOf(song.artist, song.album).filter(String::isNotBlank).joinToString(" · "),
+                fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (song.durationSeconds > 0) ContentText(
+            "${song.durationSeconds / 60}:${(song.durationSeconds % 60).toString().padStart(2, '0')}",
+            fontSize = 12.sp, modifier = Modifier.padding(start = 6.dp))
+        IconButton(onClick = onQueue) {
+            Icon(Icons.Rounded.MoreHoriz, uiLabel("Track options"))
         }
     }
 }

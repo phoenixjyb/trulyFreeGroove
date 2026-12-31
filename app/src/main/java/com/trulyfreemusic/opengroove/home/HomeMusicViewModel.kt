@@ -39,6 +39,17 @@ internal val HomeMusicState.emptyMessage: String?
         else -> "No music found. Check the server library and scan status."
     }
 
+internal data class KidsWatchSelection(val index: Int, val video: KidsVideoSession)
+
+internal data class KidsPlaylistState(
+    val showDetails: Boolean = false,
+    val loading: Boolean = false,
+    val tracks: List<Track> = emptyList(),
+    val watchableTracks: Set<String> = emptySet(),
+    val watch: KidsWatchSelection? = null,
+    val error: String? = null,
+)
+
 class HomeMusicViewModel(application: Application) : AndroidViewModel(application) {
     private val store = HomeMusicStore(application)
     private var client: HomeMusicClient? = null
@@ -48,6 +59,7 @@ class HomeMusicViewModel(application: Application) : AndroidViewModel(applicatio
     private var searchParent: Pair<HomeMusicState, Int>? = null
     private var retryAction: (() -> Unit)? = null
     private var job: Job? = null
+    private var kidsJob: Job? = null
     private var activeQuery = ""
     private var albumOffset = 0
     private var songOffset = 0
@@ -55,6 +67,8 @@ class HomeMusicViewModel(application: Application) : AndroidViewModel(applicatio
     private var songMore = false
     private val mutableState = MutableStateFlow(HomeMusicState())
     val state = mutableState.asStateFlow()
+    private val mutableKidsState = MutableStateFlow(KidsPlaylistState())
+    internal val kidsState = mutableKidsState.asStateFlow()
 
     init {
         store.load()?.let { config ->
@@ -65,6 +79,81 @@ class HomeMusicViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun onVisit() {
         if (state.value.needsInitialBrowse) browse()
+    }
+
+    internal fun loadKidsPlaylist(showDetails: Boolean) {
+        val api = client ?: return
+        kidsState.value.watch?.video?.release()
+        kidsJob?.cancel()
+        mutableKidsState.value = KidsPlaylistState(showDetails = showDetails, loading = true)
+        kidsJob = viewModelScope.launch {
+            try {
+                val id = withContext(Dispatchers.IO) { api.kidsPlaylistId() }
+                val tracks = withContext(Dispatchers.IO) { api.kidsPlaylist(id) }
+                mutableKidsState.value = KidsPlaylistState(
+                    showDetails = showDetails,
+                    tracks = tracks,
+                    error = KIDS_PLAYLIST_EMPTY.takeIf { tracks.isEmpty() },
+                )
+                if (showDetails && tracks.isNotEmpty()) {
+                    val watchable = withContext(Dispatchers.IO) {
+                        try {
+                            api.kidsVideoTracks(tracks, api.kidsVideoAccess())
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (_: Exception) {
+                            // Standalone Navidrome and older web releases still support Listen.
+                            emptySet()
+                        }
+                    }
+                    mutableKidsState.value = mutableKidsState.value.copy(watchableTracks = watchable)
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                mutableKidsState.value = KidsPlaylistState(showDetails = showDetails,
+                    error = (error as? HomeMusicException)?.uiMessage ?: HOME_UNAVAILABLE)
+            }
+        }
+    }
+
+    internal fun openKidsWatch(index: Int, positionMs: Long) {
+        val current = kidsState.value
+        val track = current.tracks.getOrNull(index) ?: return
+        val api = client ?: return
+        if (!current.showDetails || track.id !in current.watchableTracks || current.watch != null) return
+        val video = KidsVideoSession(getApplication(), viewModelScope, {
+            withContext(Dispatchers.IO) { api.kidsVideoSource(track) }
+        }, positionMs)
+        mutableKidsState.value = current.copy(watch = KidsWatchSelection(index, video))
+    }
+
+    internal fun closeKidsWatch() {
+        val current = kidsState.value
+        current.watch?.video?.release()
+        mutableKidsState.value = current.copy(watch = null)
+    }
+
+    internal fun takeKidsPlayback(expected: KidsPlaylistState): List<Track> {
+        if (mutableKidsState.value !== expected || expected.showDetails || expected.tracks.isEmpty()) return emptyList()
+        dismissKidsPlaylist()
+        return expected.tracks
+    }
+
+    internal fun showKidsPlaybackError(message: String) {
+        mutableKidsState.value = KidsPlaylistState(error = message)
+    }
+
+    internal fun dismissKidsPlaylist() {
+        kidsState.value.watch?.video?.release()
+        kidsJob?.cancel()
+        kidsJob = null
+        mutableKidsState.value = KidsPlaylistState()
+    }
+
+    override fun onCleared() {
+        kidsState.value.watch?.video?.release()
+        super.onCleared()
     }
 
     fun retry() { retryAction?.invoke() }
@@ -82,6 +171,7 @@ class HomeMusicViewModel(application: Application) : AndroidViewModel(applicatio
             mutableState.value = mutableState.value.copy(error = "Use a private LAN IPv4 address with HTTP, or a valid DNS hostname with HTTPS.")
             return
         }
+        dismissKidsPlaylist()
         runRequest {
             val candidate = HomeMusicClient(config)
             val albums = withContext(Dispatchers.IO) { candidate.ping(); candidate.albums() }
@@ -99,6 +189,7 @@ class HomeMusicViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun disconnect() {
         job?.cancel()
+        dismissKidsPlaylist()
         client = null
         artwork = null
         albumParent = null
