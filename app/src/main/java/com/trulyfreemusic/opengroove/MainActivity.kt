@@ -688,6 +688,7 @@ private fun OpenGrooveApp(viewModel: MainViewModel = viewModel()) {
                     controller.prepare()
                 }
                 Player.STATE_ENDED -> controller.seekToDefaultPosition()
+                Player.STATE_READY -> Unit // Use the play/pause toggle below.
                 Player.STATE_BUFFERING -> if (controller.playWhenReady) {
                     controller.pause()
                     return
