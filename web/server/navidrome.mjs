@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import http from 'node:http';
+import { isIPv4 } from 'node:net';
 import https from 'node:https';
 import { pipeline } from 'node:stream/promises';
 import { HttpError, readBody, singleRange } from './http.mjs';
@@ -35,10 +36,21 @@ function unavailable() {
   return new HttpError(502, 'Could not reach the Home Music server.');
 }
 
+// On a co-located server, reach the local TLS listener without router hairpin
+// NAT. Only the network destination changes. SNI and certificate checks still
+// use OG_SERVER's hostname, and no request header can select the address.
+const upstreamIP = process.env.OG_UPSTREAM_IPV4;
+if (upstreamIP && !isIPv4(upstreamIP)) throw new Error('Invalid OG_UPSTREAM_IPV4.');
+function localLookup(_host, options, callback) {
+  if (options.all) callback(null, [{ address: upstreamIP, family: 4 }]);
+  else callback(null, upstreamIP, 4);
+}
+
 function upstream(url, { signal, range, timeout }) {
   return new Promise((resolve, reject) => {
     const client = url.protocol === 'https:' ? https : http;
     const req = client.get(url, {
+      ...(upstreamIP && client === https ? { lookup: localLookup } : {}),
       signal,
       headers: { 'Accept-Encoding': 'identity', ...(range ? { Range: range } : {}) },
     }, res => {

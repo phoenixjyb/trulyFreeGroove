@@ -253,3 +253,48 @@ test('a reset before search headers gets one retry and a new token', async t => 
   assert.equal(calls.length,2);
   assert.notEqual(calls[0].params.t,calls[1].params.t);
 });
+
+test('hosted player validates the TLS origin, isolates Navidrome routes and scopes its cookie', async t => {
+  const origin = 'https://music.example.org:9443';
+  for (const publicOrigin of ['http://music.example.org', origin + '/app', origin + '?key=bad', 'https://user:pw@host']) {
+    assert.throws(() => createWebServer({ publicOrigin, upstream: origin }));
+  }
+  assert.throws(() => createWebServer({ publicOrigin: origin, upstream: '' }));
+  const upstream = await listen(makeUpstream().server, t);
+  const base = await listen(createWebServer({ upstream: upstream + '/subsonic', publicOrigin: origin }), t);
+  const headers = { host: new URL(origin).host, 'x-forwarded-proto': 'https', 'x-forwarded-for': '192.0.2.1' };
+  const call = (path, overrides = {}, post = false) => new Promise((resolve, reject) => {
+    const req = request(base + path, {
+      method: post ? 'POST' : 'GET',
+      headers: { ...headers, ...(post ? { origin, 'content-type': 'application/json' } : {}), ...overrides },
+    }, res => {
+      let body = '';
+      res.on('data', chunk => { body += chunk; });
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body }));
+    });
+    req.on('error', reject);
+    req.end(post ? JSON.stringify({ username: 'listener', password }) : undefined);
+  });
+  assert.equal((await call('/')).status, 200);
+  assert.equal((await call('/api/album')).status, 404);
+  assert.equal((await call('/og-api/session', { host: 'localhost', 'x-forwarded-host': headers.host })).status, 403);
+  assert.equal((await call('/og-api/session', { 'x-forwarded-proto': 'http' })).status, 403);
+  assert.equal((await call('/og-api/login', { origin: 'https://music.example.org' }, true)).status, 403);
+  assert.equal((await call('/og-api/login', { origin: '' }, true)).status, 403);
+  assert.equal((await call('/og-api/albums')).status, 401);
+  assert.deepEqual(JSON.parse((await call('/og-api/session')).body), {
+    configured: true, server: origin, authenticated: false,
+  });
+  const login = await call('/og-api/login', {}, true);
+  assert.equal(login.status, 200);
+  const cookie = login.headers['set-cookie'][0];
+  assert.match(cookie, /^__Secure-og_session=[a-f0-9]{64}; Max-Age=\d+; Path=\/og-api\/; Secure; HttpOnly; SameSite=Strict$/);
+  const auth = { cookie: cookie.split(';')[0] };
+  assert.equal((await call('/og-api/albums', auth)).status, 200);
+  assert.equal((await call('/og-api/stream?id=song', { ...auth, range: 'bytes=2-' })).status, 206);
+  assert.equal((await call('/og-api/albums', { ...auth, 'sec-fetch-site': 'cross-site' })).status, 403);
+  assert.equal((await call('/og-api/albums', { cookie: auth.cookie.replace('__Secure-', '') })).status, 401);
+  const logout = await call('/og-api/logout', auth, true);
+  assert.match(logout.headers['set-cookie'][0], /Max-Age=0; Path=\/og-api\/; Secure;/);
+  assert.equal((await call('/og-api/albums', auth)).status, 401);
+});
