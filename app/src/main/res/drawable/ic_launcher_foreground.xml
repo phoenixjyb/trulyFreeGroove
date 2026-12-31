@@ -4,7 +4,14 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Open outer groove and the return stroke of the G. -->
     <path
-        android:fillColor="#FFF3C4"
-        android:pathData="M36,30 L70,23 L70,65 C70,75 62,82 52,82 C43,82 36,77 36,70 C36,62 44,56 54,56 C58,56 61,57 64,59 L64,36 L42,41 L42,64 L36,64 Z" />
+        android:strokeColor="#FFF3C4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="7.5"
+        android:pathData="M62.24,33.60 A22,22 0,1 0,75.91 56 H67.5" />
+    <path
+        android:fillColor="#8FFFC1"
+        android:pathData="M52,54.3 V47.6 C52,45.4 53,44.2 55.2,43.7 L72.6,39.1 C77.7,37.8 79.1,45.2 74.4,46.4 L59,50.5 V59 C59,63.3 54.9,66.4 50.2,66.4 C46.2,66.4 43.2,64.2 43.2,61 C43.2,57 47.2,54 52,54.3 Z" />
 </vector>
