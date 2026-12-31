@@ -34,7 +34,7 @@ class PodcastRefreshWorker(
             currentCoroutineContext().ensureActive()
             try {
                 val feed = catalog.load(show.feedUrl, show)
-                library.upsertPodcast(feed.show, feed.episodes, subscribed = true)
+                library.upsertPodcast(feed.show, feed.episodes, requireSubscription = true)
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {

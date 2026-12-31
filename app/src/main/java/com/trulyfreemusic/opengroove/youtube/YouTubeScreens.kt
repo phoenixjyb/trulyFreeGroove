@@ -71,6 +71,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -81,6 +82,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import coil.compose.AsyncImage
 import com.trulyfreemusic.opengroove.BuildConfig
+import com.trulyfreemusic.opengroove.R
 import com.trulyfreemusic.opengroove.data.SearchLanguage
 
 @Composable
@@ -94,6 +96,7 @@ fun YouTubeBrowseScreen(
     onWatch: (YouTubeVideo) -> Unit,
     onToggleSaved: (YouTubeVideo) -> Unit,
     onOpenUrl: (String) -> Unit,
+    onRefreshSaved: () -> Unit,
 ) {
     val savedIds = savedVideos.mapTo(mutableSetOf(), YouTubeVideo::videoId)
     val effectiveQuery = listOf(state.query.ifBlank { "music" }, state.language.searchHint)
@@ -156,10 +159,9 @@ fun YouTubeBrowseScreen(
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.12f))) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                        Text("YouTube API key required", fontWeight = FontWeight.Bold)
-                        Text(
-                            "Add your own Android-restricted YouTube Data API key to local.properties. " +
-                                "The official external search remains available meanwhile.",
+                        MaterialText(stringResource(R.string.youtube_search_unavailable), fontWeight = FontWeight.Bold)
+                        MaterialText(
+                            stringResource(R.string.youtube_search_external_help),
                             fontSize = 13.sp,
                         )
                         OutlinedButton(
@@ -192,9 +194,24 @@ fun YouTubeBrowseScreen(
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.secondary,
                 )
+                if (configured && savedVideos.any { it.metadataRefreshedAtMs == 0L }) {
+                    OutlinedButton(
+                        onClick = onRefreshSaved,
+                        enabled = !state.isRefreshingSavedVideos,
+                    ) {
+                        MaterialText(stringResource(
+                            if (state.isRefreshingSavedVideos) R.string.youtube_refreshing_details
+                            else R.string.youtube_refresh_details,
+                        ))
+                    }
+                }
             }
             items(savedVideos, key = { "saved:${it.videoId}" }) { video ->
-                YouTubeVideoCard(video, saved = true, onWatch, onToggleSaved, onOpenUrl)
+                if (video.metadataRefreshedAtMs == 0L) {
+                    YouTubeBookmarkCard(video, onToggleSaved, onOpenUrl)
+                } else {
+                    YouTubeVideoCard(video, saved = true, onWatch, onToggleSaved, onOpenUrl)
+                }
             }
         }
 
@@ -320,6 +337,36 @@ fun YouTubeWatchScreen(
                     Spacer(Modifier.width(6.dp))
                     Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, Modifier.size(17.dp))
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun YouTubeBookmarkCard(
+    video: YouTubeVideo,
+    onRemove: (YouTubeVideo) -> Unit,
+    onOpenUrl: (String) -> Unit,
+) {
+    Card(Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                MaterialText(
+                    stringResource(R.string.youtube_saved_link, video.videoId),
+                    fontWeight = FontWeight.Bold,
+                )
+                MaterialText(
+                    stringResource(R.string.youtube_details_unavailable),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 12.sp,
+                )
+            }
+            IconButton(onClick = { onRemove(video) }) {
+                Icon(Icons.Rounded.Bookmark, contentDescription = stringResource(R.string.youtube_remove_saved_link))
+            }
+            val watchUrl = video.watchUrl()
+            IconButton(onClick = { watchUrl?.let(onOpenUrl) }, enabled = watchUrl != null) {
+                Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = stringResource(R.string.youtube_open_saved_link))
             }
         }
     }

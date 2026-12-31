@@ -21,6 +21,7 @@ import com.trulyfreemusic.opengroove.radio.RadioLanguageFilter
 import com.trulyfreemusic.opengroove.radio.RadioQuickFilter
 import com.trulyfreemusic.opengroove.radio.RadioStation
 import com.trulyfreemusic.opengroove.radio.RadioUiState
+import com.trulyfreemusic.opengroove.youtube.YouTubeCacheCleanup
 import com.trulyfreemusic.opengroove.youtube.YouTubeCatalog
 import com.trulyfreemusic.opengroove.youtube.YouTubeUiState
 import com.trulyfreemusic.opengroove.youtube.YouTubeVideo
@@ -32,6 +33,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -63,6 +65,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var podcastFeedJob: Job? = null
     private var podcastEpisodesJob: Job? = null
     private var youtubeSearchJob: Job? = null
+    private var youtubeRefreshJob: Job? = null
 
     val searchState: StateFlow<SearchUiState> = mutableSearchState.asStateFlow()
     val playlists: StateFlow<Map<String, List<Track>>> = library.playlists.stateIn(
@@ -84,7 +87,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     )
     val youtubeState: StateFlow<YouTubeUiState> = mutableYouTubeState.asStateFlow()
     val savedYouTubeVideos: StateFlow<List<YouTubeVideo>> = library.savedYouTubeVideos.stateIn(
-        viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList(),
+        viewModelScope, SharingStarted.Eagerly, emptyList(),
     )
     val jamendoConfigured: Boolean = BuildConfig.JAMENDO_CONFIGURED
     val youtubeConfigured: Boolean = BuildConfig.YOUTUBE_CONFIGURED
@@ -93,6 +96,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) { runCatching { library.migrateLegacyData() } }
         search("")
         loadRadio()
+        YouTubeCacheCleanup.schedule(application)
         refreshStaleSavedYouTubeVideos()
     }
 
@@ -142,18 +146,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (error is CancellationException) return@onFailure
                     mutableSearchState.value = mutableSearchState.value.copy(
                         isLoading = false,
-                        error = error.message ?: "Search failed. Check your connection.",
+                        error = "Search failed. Check your connection.",
                     )
                 }
         }
     }
 
-    fun createPlaylist(name: String): Boolean {
-        val cleanName = name.trim()
-        if (cleanName.isBlank() || cleanName.length > 50 || playlists.value.containsKey(cleanName)) return false
-        viewModelScope.launch(Dispatchers.IO) { library.createPlaylist(cleanName) }
-        return true
-    }
+    suspend fun createPlaylist(name: String, first: Track?): Boolean =
+        library.createPlaylist(name, first)
 
     fun addToPlaylist(playlistName: String, track: Track) {
         viewModelScope.launch(Dispatchers.IO) { library.addToPlaylist(playlistName, track) }
@@ -426,26 +426,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun refreshStaleSavedYouTubeVideos() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val staleIds = library.staleSavedYouTubeVideoIds()
-            if (staleIds.isEmpty()) return@launch
-            val catalog = youtubeCatalog
-            if (catalog == null) {
-                library.deleteSavedYouTubeVideos(staleIds)
-                return@launch
-            }
-            staleIds.chunked(50).forEach { ids ->
-                val refreshed = try {
-                    catalog.details(ids)
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (_: Exception) {
-                    library.deleteSavedYouTubeVideos(ids)
-                    return@forEach
+    fun refreshStaleSavedYouTubeVideos() {
+        if (youtubeRefreshJob?.isActive == true) return
+        youtubeRefreshJob = viewModelScope.launch {
+            mutableYouTubeState.update { it.copy(isRefreshingSavedVideos = true) }
+            try {
+                withContext(Dispatchers.IO) {
+                    library.clearExpiredYouTubeMetadata()
+                    val catalog = youtubeCatalog ?: return@withContext
+                    val ids = library.savedYouTubeVideoIdsWithoutMetadata()
+                    ids.chunked(50).forEach { batch ->
+                        library.refreshSavedYouTubeVideos(catalog.details(batch))
+                    }
                 }
-                library.refreshSavedYouTubeVideos(refreshed)
-                library.deleteSavedYouTubeVideos(ids - refreshed.map(YouTubeVideo::videoId).toSet())
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                // Keep the bookmarks available if the API is offline or rate limited.
+            } finally {
+                mutableYouTubeState.update { it.copy(isRefreshingSavedVideos = false) }
             }
         }
     }

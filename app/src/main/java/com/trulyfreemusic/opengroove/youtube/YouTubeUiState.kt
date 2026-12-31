@@ -7,5 +7,6 @@ data class YouTubeUiState(
     val language: SearchLanguage = SearchLanguage.ALL,
     val results: List<YouTubeVideo> = emptyList(),
     val isSearching: Boolean = false,
+    val isRefreshingSavedVideos: Boolean = false,
     val error: String? = null,
 )

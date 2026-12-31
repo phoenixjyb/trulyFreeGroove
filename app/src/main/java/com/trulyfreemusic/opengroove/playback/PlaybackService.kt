@@ -22,6 +22,7 @@ import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.trulyfreemusic.opengroove.library.LibraryRepository
+import com.trulyfreemusic.opengroove.model.PlaybackMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -40,12 +41,14 @@ class PlaybackService : MediaSessionService() {
     private val progressWriteMutex = Mutex()
     private val library by lazy { LibraryRepository(applicationContext) }
     private val musicQueueStore by lazy { MusicQueueStore(applicationContext) }
-    private var sleepTimerEndAtMs = 0L
+    private val sleepTimer = PodcastSleepTimer()
     private var lastPodcastDurationMs = 0L
     private var lastSavedPodcastPositionMs = 0L
     private val sleepTimerAction = Runnable {
-        exoPlayer?.pause()
-        sleepTimerEndAtMs = 0L
+        val player = exoPlayer
+        if (sleepTimer.expire(player?.currentMediaItem?.toPodcastEpisodeOrNull() != null)) {
+            player?.pause()
+        }
     }
     private val progressCheckpointAction = object : Runnable {
         override fun run() {
@@ -116,6 +119,9 @@ class PlaybackService : MediaSessionService() {
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 val episode = mediaItem?.toPodcastEpisodeOrNull()
+                if (sleepTimer.onMediaChanged(episode != null)) {
+                    sleepTimerHandler.removeCallbacks(sleepTimerAction)
+                }
                 lastPodcastDurationMs = episode?.durationMs?.coerceAtLeast(0L) ?: 0L
                 lastSavedPodcastPositionMs = episode?.positionMs?.coerceAtLeast(0L) ?: 0L
                 persistCurrentMusicQueue()
@@ -175,7 +181,7 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         sleepTimerHandler.removeCallbacks(sleepTimerAction)
         progressHandler.removeCallbacks(progressCheckpointAction)
-        sleepTimerEndAtMs = 0L
+        sleepTimer.clear()
         persistCurrentMusicQueue()
         mediaSession?.run {
             player.release()
@@ -189,17 +195,15 @@ class PlaybackService : MediaSessionService() {
 
     private fun setSleepTimer(durationMs: Long) {
         sleepTimerHandler.removeCallbacks(sleepTimerAction)
-        if (durationMs <= 0L) {
-            sleepTimerEndAtMs = 0L
-            return
+        val isPodcast = exoPlayer?.currentMediaItem?.toPodcastEpisodeOrNull() != null
+        if (sleepTimer.set(durationMs, System.currentTimeMillis(), isPodcast)) {
+            sleepTimerHandler.postDelayed(sleepTimerAction, durationMs)
         }
-        sleepTimerEndAtMs = System.currentTimeMillis() + durationMs
-        sleepTimerHandler.postDelayed(sleepTimerAction, durationMs)
     }
 
     private fun timerResult(): SessionResult = SessionResult(
         SessionResult.RESULT_SUCCESS,
-        Bundle().apply { putLong(PlaybackCommands.EXTRA_END_AT_MS, sleepTimerEndAtMs) },
+        Bundle().apply { putLong(PlaybackCommands.EXTRA_END_AT_MS, sleepTimer.endAtMs) },
     )
 
     private fun checkpointCurrentPodcast(force: Boolean, useDuration: Boolean = false) {
@@ -231,7 +235,8 @@ class PlaybackService : MediaSessionService() {
         player.shuffleModeEnabled = snapshot.shuffleEnabled
         player.repeatMode = snapshot.repeatMode
         player.setMediaItems(mediaItems, snapshot.currentIndex, snapshot.positionMs)
-        player.prepare()
+        // MediaSession prepares an idle timeline on Play. Avoid prefetching private audio on restore.
+        if (snapshot.tracks.none { it.playbackMode == PlaybackMode.HOME_LIBRARY }) player.prepare()
     }
 
     private fun persistCurrentMusicQueue() {

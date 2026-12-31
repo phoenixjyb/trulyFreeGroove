@@ -11,6 +11,7 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
+import androidx.room.Update
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
@@ -149,8 +150,18 @@ interface LibraryDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertPlaylistTrack(track: PlaylistTrackEntity)
 
+    @Transaction
+    suspend fun createPlaylistWithTrack(playlist: PlaylistEntity, first: PlaylistTrackEntity?): Boolean {
+        if (insertPlaylist(playlist) == -1L) return false
+        if (first != null) insertPlaylistTrack(first)
+        return true
+    }
+
     @Query("DELETE FROM playlist_tracks WHERE playlistName = :playlistName AND trackId = :trackId")
     suspend fun removePlaylistTrack(playlistName: String, trackId: String)
+
+    @Query("UPDATE playlist_tracks SET sourceUrl = '' WHERE playbackMode = 'HOME_LIBRARY' AND sourceUrl != ''")
+    suspend fun clearHomeMusicSourceUrls()
 
     @Query("SELECT COALESCE(MAX(position), -1) + 1 FROM playlist_tracks WHERE playlistName = :playlistName")
     suspend fun nextPlaylistPosition(playlistName: String): Int
@@ -179,8 +190,8 @@ interface LibraryDao {
     @Query("DELETE FROM recent_stations WHERE stationId NOT IN (SELECT stationId FROM recent_stations ORDER BY playedAt DESC LIMIT 20)")
     suspend fun trimRecentStations()
 
-    @Query("SELECT * FROM saved_youtube_videos WHERE metadataRefreshedAtMs >= :freshAfterMs ORDER BY savedAt DESC")
-    fun observeSavedYouTubeVideos(freshAfterMs: Long): Flow<List<SavedYouTubeVideoEntity>>
+    @Query("SELECT * FROM saved_youtube_videos ORDER BY savedAt DESC")
+    fun observeSavedYouTubeVideos(): Flow<List<SavedYouTubeVideoEntity>>
 
     @Query("SELECT * FROM saved_youtube_videos WHERE videoId = :videoId LIMIT 1")
     suspend fun savedYouTubeVideo(videoId: String): SavedYouTubeVideoEntity?
@@ -191,11 +202,39 @@ interface LibraryDao {
     @Query("DELETE FROM saved_youtube_videos WHERE videoId = :videoId")
     suspend fun deleteSavedYouTubeVideo(videoId: String)
 
-    @Query("SELECT videoId FROM saved_youtube_videos WHERE metadataRefreshedAtMs < :freshAfterMs ORDER BY savedAt DESC")
-    suspend fun staleSavedYouTubeVideoIds(freshAfterMs: Long): List<String>
+    @Update
+    suspend fun updateSavedYouTubeVideo(video: SavedYouTubeVideoEntity)
 
-    @Query("DELETE FROM saved_youtube_videos WHERE videoId IN (:videoIds)")
-    suspend fun deleteSavedYouTubeVideos(videoIds: List<String>)
+    @Query("SELECT videoId FROM saved_youtube_videos WHERE metadataRefreshedAtMs = 0 ORDER BY savedAt DESC")
+    suspend fun savedYouTubeVideoIdsWithoutMetadata(): List<String>
+
+    @Query(
+        """
+        UPDATE saved_youtube_videos
+        SET title = '', channelTitle = '', thumbnailUrl = '', durationSeconds = 0,
+            publishedAtMs = 0, embeddable = 0, madeForKids = NULL, isLive = 0,
+            metadataRefreshedAtMs = 0
+        WHERE metadataRefreshedAtMs != 0 AND (metadataRefreshedAtMs <= :expiredAt OR metadataRefreshedAtMs > :now)
+        """,
+    )
+    suspend fun clearExpiredYouTubeMetadata(expiredAt: Long, now: Long)
+
+    @Transaction
+    suspend fun toggleSavedYouTubeVideo(video: SavedYouTubeVideoEntity) {
+        if (savedYouTubeVideo(video.videoId) != null) {
+            deleteSavedYouTubeVideo(video.videoId)
+        } else if (video.metadataRefreshedAtMs > 0) {
+            upsertSavedYouTubeVideo(video)
+        }
+    }
+
+    @Transaction
+    suspend fun applySavedYouTubeVideoRefresh(video: SavedYouTubeVideoEntity) {
+        val saved = savedYouTubeVideo(video.videoId) ?: return
+        if (video.metadataRefreshedAtMs > saved.metadataRefreshedAtMs) {
+            updateSavedYouTubeVideo(video.copy(savedAt = saved.savedAt))
+        }
+    }
 
     @Query("SELECT * FROM podcast_shows WHERE subscribed = 1 ORDER BY subscribedAt DESC")
     fun observeSubscriptions(): Flow<List<PodcastShowEntity>>
@@ -268,6 +307,30 @@ interface LibraryDao {
 
     @Query("DELETE FROM podcast_shows WHERE feedUrl IN (:feedUrls) AND subscribed = 0")
     suspend fun deleteUnsubscribedPodcastShows(feedUrls: List<String>)
+
+    @Transaction
+    suspend fun savePodcastFeed(
+        show: PodcastShowEntity,
+        episodes: List<PodcastEpisodeEntity>,
+        requireSubscription: Boolean,
+    ) {
+        val current = podcastShow(show.feedUrl)
+        if (requireSubscription && current?.subscribed != true) return
+        upsertPodcastShow(show.copy(
+            subscribed = current?.subscribed ?: false,
+            subscribedAt = current?.subscribedAt ?: show.subscribedAt,
+        ))
+        replacePodcastMetadata(show.feedUrl, episodes)
+    }
+
+    @Transaction
+    suspend fun updatePodcastSubscription(show: PodcastShowEntity) {
+        if (podcastShow(show.feedUrl) == null) {
+            upsertPodcastShow(show)
+        } else {
+            setPodcastSubscribed(show.feedUrl, show.subscribed, show.subscribedAt)
+        }
+    }
 
     @Transaction
     suspend fun replacePodcastMetadata(feedUrl: String, episodes: List<PodcastEpisodeEntity>) {

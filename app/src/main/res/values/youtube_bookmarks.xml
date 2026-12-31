@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="youtube_search_unavailable">In-app search unavailable</string>
+    <string name="youtube_search_external_help">You can still search and watch on YouTube.</string>
+    <string name="youtube_refresh_details">Refresh video details</string>
+    <string name="youtube_refreshing_details">Refreshing…</string>
+    <string name="youtube_saved_link">Saved link · %1$s</string>
+    <string name="youtube_details_unavailable">Video details unavailable</string>
+    <string name="youtube_remove_saved_link">Remove saved link</string>
+    <string name="youtube_open_saved_link">Open in YouTube</string>
+</resources>
