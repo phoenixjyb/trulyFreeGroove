@@ -84,6 +84,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -111,6 +113,9 @@ import androidx.media3.session.SessionToken
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import coil.compose.AsyncImage
+import com.trulyfreemusic.opengroove.home.HOME_UNAVAILABLE
+import com.trulyfreemusic.opengroove.home.HomeBanner
+import com.trulyfreemusic.opengroove.localization.uiLabel
 import com.trulyfreemusic.opengroove.home.HomeMusicScreen
 import com.trulyfreemusic.opengroove.home.HomeMusicViewModel
 import com.trulyfreemusic.opengroove.model.Track
@@ -141,6 +146,11 @@ import com.trulyfreemusic.opengroove.youtube.YouTubeBrowseScreen
 import com.trulyfreemusic.opengroove.youtube.YouTubeVideo
 import com.trulyfreemusic.opengroove.youtube.YouTubeWatchScreen
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
+import com.trulyfreemusic.opengroove.model.PlaybackMode
+import com.trulyfreemusic.opengroove.home.HomeCover
+import com.trulyfreemusic.opengroove.home.HomeArtwork
 
 class MainActivity : ComponentActivity() {
     override fun attachBaseContext(newBase: Context) {
@@ -154,8 +164,8 @@ class MainActivity : ComponentActivity() {
 }
 
 private val DarkColorScheme = darkColorScheme(
-    primary = Color(0xFFFFF3C4),
-    onPrimary = Color(0xFF241F10),
+    primary = Color(0xFFBBA1FF),
+    onPrimary = Color(0xFF1E1039),
     secondary = Color(0xFFBCAEFF),
     onSecondary = Color(0xFF2D2360),
     tertiary = Color(0xFF8FFFC1),
@@ -215,7 +225,7 @@ private fun OpenGrooveApp(viewModel: MainViewModel = viewModel()) {
     val context = LocalContext.current
     val homeViewModel: HomeMusicViewModel = viewModel()
     val homeState by homeViewModel.state.collectAsStateWithLifecycle()
-    var showHomeMusic by remember { mutableStateOf(false) }
+    var showHomeMusic by rememberSaveable { mutableStateOf(false) }
     val uiLanguage = UiLanguagePreferences.current(context)
     val searchState by viewModel.searchState.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
@@ -227,7 +237,7 @@ private fun OpenGrooveApp(viewModel: MainViewModel = viewModel()) {
     val unplayedPodcastEpisodes by viewModel.unplayedPodcastEpisodes.collectAsStateWithLifecycle()
     val youtubeState by viewModel.youtubeState.collectAsStateWithLifecycle()
     val savedYouTubeVideos by viewModel.savedYouTubeVideos.collectAsStateWithLifecycle()
-    var section by remember { mutableStateOf(AppSection.DISCOVER) }
+    var section by rememberSaveable { mutableStateOf(AppSection.DISCOVER) }
     var addTrack by remember { mutableStateOf<Track?>(null) }
     var queueTrack by remember { mutableStateOf<Track?>(null) }
     var showCreatePlaylist by remember { mutableStateOf(false) }
@@ -252,7 +262,7 @@ private fun OpenGrooveApp(viewModel: MainViewModel = viewModel()) {
     var isBuffering by remember { mutableStateOf(false) }
     var musicStatus by remember { mutableStateOf(MusicPlaybackStatus.PAUSED) }
     var positionMs by remember { mutableLongStateOf(0L) }
-    var durationMs by remember { mutableLongStateOf(1L) }
+    var durationMs by remember { mutableLongStateOf(0L) }
     var player by remember { mutableStateOf<MediaController?>(null) }
 
     fun reflectMusicQueue(controller: Player) {
@@ -295,6 +305,7 @@ private fun OpenGrooveApp(viewModel: MainViewModel = viewModel()) {
         val track = mediaItem?.toTrackOrNull()
         val station = mediaItem?.toRadioStationOrNull()
         val podcast = mediaItem?.toPodcastEpisodeOrNull()
+        if (podcast == null) sleepTimerEndAtMs = 0L
         when {
             mediaItem == null -> {
                 currentTrack = null
@@ -334,6 +345,12 @@ private fun OpenGrooveApp(viewModel: MainViewModel = viewModel()) {
                 runCatching { controllerFuture.get() }
                     .onSuccess { controller ->
                         reflectMediaItem(controller.currentMediaItem)
+                        positionMs = controller.currentPosition.coerceAtLeast(0L)
+                        durationMs = controller.duration.takeIf { it > 0L }
+                            ?: currentTrack?.let { it.durationSeconds * 1_000L }
+                            ?: currentPodcast?.durationMs ?: 0L
+                        shuffleEnabled = controller.shuffleModeEnabled
+                        repeatMode = controller.repeatMode
                         isPlaying = controller.isPlaying
                         isBuffering = controller.playbackState == Player.STATE_BUFFERING
                         playbackSpeed = controller.playbackParameters.speed
@@ -380,7 +397,7 @@ private fun OpenGrooveApp(viewModel: MainViewModel = viewModel()) {
                 playerError = when {
                     currentStation != null -> "This stream is unavailable right now. Retry it or try the next station."
                     currentPodcast != null -> "This podcast episode is unavailable from its publisher right now."
-                    currentTrack?.providerName == "Home Music" -> "Home Music is unavailable. Check home Wi-Fi and the server."
+                    currentTrack?.providerName == "Home Music" -> HOME_UNAVAILABLE
                     else -> "This track is unavailable right now."
                 }
             }
@@ -394,10 +411,8 @@ private fun OpenGrooveApp(viewModel: MainViewModel = viewModel()) {
                 reflectMediaItem(mediaItem)
                 reflectMusicQueue(activePlayer)
                 reflectPodcastQueue(activePlayer)
-                mediaItem?.toTrackOrNull()?.let { track ->
-                    positionMs = activePlayer.currentPosition.coerceAtLeast(0L)
-                    durationMs = (track.durationSeconds * 1_000L).coerceAtLeast(1L)
-                }
+                positionMs = activePlayer.currentPosition.coerceAtLeast(0L)
+                durationMs = currentTrack?.let { it.durationSeconds * 1_000L } ?: currentPodcast?.durationMs ?: 0L
             }
 
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
@@ -466,7 +481,7 @@ private fun OpenGrooveApp(viewModel: MainViewModel = viewModel()) {
         showPodcastPlayer = false
         playerError = null
         positionMs = 0L
-        durationMs = (requestedTrack.durationSeconds * 1_000L).coerceAtLeast(1L)
+        durationMs = requestedTrack.durationSeconds * 1_000L
         try {
             activePlayer.setMediaItems(playableTracks.map(Track::toMediaItem), startIndex, 0L)
             activePlayer.setPlaybackSpeed(1f)
@@ -503,6 +518,7 @@ private fun OpenGrooveApp(viewModel: MainViewModel = viewModel()) {
         val activePlayer = player ?: return
         if (index !in 0 until activePlayer.mediaItemCount || musicQueue.isEmpty()) return
         activePlayer.seekToDefaultPosition(index)
+        if (activePlayer.playbackState == Player.STATE_IDLE) activePlayer.prepare()
         activePlayer.play()
     }
 
@@ -681,7 +697,7 @@ private fun OpenGrooveApp(viewModel: MainViewModel = viewModel()) {
 
     fun togglePlayback() {
         val controller = player ?: return
-        if (currentTrack != null) {
+        if (currentTrack != null || currentPodcast != null) {
             when (controller.playbackState) {
                 Player.STATE_IDLE -> {
                     playerError = null
@@ -730,7 +746,16 @@ private fun OpenGrooveApp(viewModel: MainViewModel = viewModel()) {
         viewModel.closePodcast()
     }
 
-    BackHandler(enabled = showHomeMusic && !showMusicPlayer) { showHomeMusic = false }
+    fun backFromHomeMusic() {
+        when {
+            homeState.selectedAlbum != null -> homeViewModel.backToList()
+            homeState.searching -> homeViewModel.returnToAlbums()
+            else -> showHomeMusic = false
+        }
+    }
+    BackHandler(enabled = showHomeMusic && !showMusicPlayer && !showRadioPlayer && !showPodcastPlayer) {
+        backFromHomeMusic()
+    }
 
     Box(Modifier.fillMaxSize()) {
       Scaffold(
@@ -741,6 +766,7 @@ private fun OpenGrooveApp(viewModel: MainViewModel = viewModel()) {
                 currentTrack?.let { track ->
                     MusicMiniPlayer(
                         track = track,
+                        artwork = homeViewModel.artwork,
                         status = musicStatus,
                         positionMs = positionMs,
                         durationMs = durationMs,
@@ -825,14 +851,19 @@ private fun OpenGrooveApp(viewModel: MainViewModel = viewModel()) {
                 .padding(innerPadding),
         ) {
             if (showHomeMusic) {
+                LaunchedEffect(homeViewModel) { homeViewModel.onVisit() }
                 HomeMusicScreen(
                     state = homeState,
+                    artwork = homeViewModel.artwork,
+                    currentTrack = currentTrack,
+                    onBack = ::backFromHomeMusic,
+                    onRetry = homeViewModel::retry,
                     onConnect = homeViewModel::connect,
                     onDisconnect = {
                         if (musicQueue.any { it.providerName == "Home Music" }) clearMusicQueue()
                         homeViewModel.disconnect()
                     },
-                    onBrowse = homeViewModel::browse,
+                    onBrowse = homeViewModel::returnToAlbums,
                     onQuery = homeViewModel::setQuery,
                     onSearch = homeViewModel::search,
                     onAlbum = homeViewModel::openAlbum,
@@ -881,6 +912,7 @@ private fun OpenGrooveApp(viewModel: MainViewModel = viewModel()) {
                 AppSection.YOUTUBE -> YouTubeBrowseScreen(
                     state = youtubeState,
                     savedVideos = savedYouTubeVideos,
+                    onRefreshSaved = viewModel::refreshStaleSavedYouTubeVideos,
                     configured = viewModel.youtubeConfigured,
                     onQueryChange = viewModel::setYouTubeQuery,
                     onLanguageChange = viewModel::setYouTubeLanguage,
@@ -908,15 +940,18 @@ private fun OpenGrooveApp(viewModel: MainViewModel = viewModel()) {
                     onOpen = context::openUrl,
                 )
                 AppSection.LIBRARY -> Column {
-                    OutlinedButton(
-                        onClick = { showHomeMusic = true },
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
-                    ) {
-                        Icon(Icons.Rounded.Home, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Home Music")
+                    Box(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp)) {
+                        HomeBanner(Modifier.clickable { showHomeMusic = true }) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Home Music", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                                Text(if (homeState.configured) "Browse your albums" else "Connect to Navidrome",
+                                    fontSize = 14.sp, color = Color(0xFFEBDFFF))
+                            }
+                            Icon(Icons.Rounded.LibraryMusic, null, Modifier.size(30.dp))
+                        }
                     }
                     LibraryScreen(
+                    artwork = homeViewModel.artwork,
                     playlists = playlists,
                     onCreate = { showCreatePlaylist = true },
                     onPlay = { tracks, index -> playMusicQueue(tracks, index) },
@@ -949,6 +984,7 @@ private fun OpenGrooveApp(viewModel: MainViewModel = viewModel()) {
       currentTrack?.takeIf { showMusicPlayer }?.let { track ->
           MusicPlayerScreen(
               track = track,
+              artwork = homeViewModel.artwork,
               queue = musicQueue,
               currentIndex = musicQueueIndex,
               status = musicStatus,
@@ -1004,7 +1040,7 @@ private fun OpenGrooveApp(viewModel: MainViewModel = viewModel()) {
       }
     }
 
-    addTrack?.let { track ->
+    addTrack?.takeUnless { showCreatePlaylist }?.let { track ->
         AddToPlaylistDialog(
             track = track,
             playlistNames = playlists.keys.toList(),
@@ -1012,10 +1048,7 @@ private fun OpenGrooveApp(viewModel: MainViewModel = viewModel()) {
                 viewModel.addToPlaylist(name, track)
                 addTrack = null
             },
-            onCreate = {
-                addTrack = null
-                showCreatePlaylist = true
-            },
+            onCreate = { showCreatePlaylist = true },
             onDismiss = { addTrack = null },
         )
     }
@@ -1023,6 +1056,7 @@ private fun OpenGrooveApp(viewModel: MainViewModel = viewModel()) {
         AddToQueueDialog(
             track = track,
             hasMusicQueue = musicQueue.isNotEmpty(),
+            onSave = { queueTrack = null; addTrack = track },
             onPlayNext = {
                 queueTrack = null
                 enqueueMusicTrack(track, playNext = true)
@@ -1036,10 +1070,8 @@ private fun OpenGrooveApp(viewModel: MainViewModel = viewModel()) {
     }
     if (showCreatePlaylist) {
         CreatePlaylistDialog(
-            onCreate = { name ->
-                if (viewModel.createPlaylist(name)) showCreatePlaylist = false
-            },
-            onDismiss = { showCreatePlaylist = false },
+            onCreate = { name -> viewModel.createPlaylist(name, addTrack) },
+            onDismiss = { showCreatePlaylist = false; addTrack = null },
         )
     }
 }
@@ -1081,7 +1113,7 @@ private fun DiscoverScreen(
                 IconButton(onClick = { showSettings = true }) {
                     Icon(
                         Icons.Rounded.Settings,
-                        contentDescription = "Settings",
+                        contentDescription = uiLabel("Settings"),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -1120,7 +1152,12 @@ private fun DiscoverScreen(
         error?.let { message ->
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
-                    Text(message, modifier = Modifier.padding(14.dp), color = MaterialTheme.colorScheme.onErrorContainer)
+                    Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(message, modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onErrorContainer)
+                        if (message == "Search failed. Check your connection.") {
+                            TextButton(onClick = onSearch, enabled = !isLoading) { Text("Retry") }
+                        }
+                    }
                 }
             }
         }
@@ -1197,7 +1234,7 @@ private fun SearchField(query: String, onQueryChange: (String) -> Unit, onSearch
         leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
         trailingIcon = {
             FilledIconButton(onClick = onSearch) {
-                Icon(Icons.Rounded.Search, contentDescription = "Search")
+                Icon(Icons.Rounded.Search, contentDescription = uiLabel("Search"))
             }
         },
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -1346,10 +1383,10 @@ private fun TrackCard(
                 }
             }
             IconButton(onClick = { onAdd(track) }) {
-                Icon(Icons.Rounded.Add, contentDescription = "Add to playlist")
+                Icon(Icons.Rounded.Add, contentDescription = uiLabel("Add to playlist"))
             }
             IconButton(onClick = { onQueue(track) }, enabled = track.isDirectPlaybackAllowed()) {
-                Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "Add to music queue")
+                Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = uiLabel("Track options"))
             }
             FilledIconButton(onClick = { onPlay(track) }) {
                 Icon(Icons.Rounded.PlayArrow, contentDescription = "Play")
@@ -1360,6 +1397,7 @@ private fun TrackCard(
 
 @Composable
 private fun LibraryScreen(
+    artwork: HomeArtwork?,
     playlists: Map<String, List<Track>>,
     onCreate: () -> Unit,
     onPlay: (List<Track>, Int) -> Unit,
@@ -1420,6 +1458,7 @@ private fun LibraryScreen(
             items(tracks, key = { "$name:${it.id}" }) { track ->
                 val index = tracks.indexOf(track)
                 PlaylistTrackRow(
+                    artwork = artwork,
                     track = track,
                     onPlay = { onPlay(tracks, index) },
                     onQueue = { onQueue(track) },
@@ -1434,6 +1473,7 @@ private fun LibraryScreen(
 
 @Composable
 private fun PlaylistTrackRow(
+    artwork: HomeArtwork?,
     track: Track,
     onPlay: () -> Unit,
     onQueue: () -> Unit,
@@ -1444,21 +1484,23 @@ private fun PlaylistTrackRow(
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(onClick = onPlay).padding(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AsyncImage(
-            model = track.artworkUrl,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)),
-        )
+        val thumb = Modifier.size(48.dp).clip(RoundedCornerShape(10.dp))
+        if (track.playbackMode == PlaybackMode.HOME_LIBRARY) {
+            HomeCover(artwork, track.artworkUrl, thumb, allowNetwork = false)
+        } else {
+            AsyncImage(model = track.artworkUrl, contentDescription = null, contentScale = ContentScale.Crop, modifier = thumb)
+        }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             MaterialText(track.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             MaterialText(track.artist, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f))
         }
         IconButton(onClick = onQueue, enabled = track.isDirectPlaybackAllowed()) {
-            Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "Add to music queue")
+            Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = uiLabel("Track options"))
         }
-        IconButton(onClick = onOpen) { Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = "Open source") }
+        if (track.sourceUrl.isNotBlank()) {
+            IconButton(onClick = onOpen) { Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = uiLabel("Open source")) }
+        }
         IconButton(onClick = onRemove) { Icon(Icons.Rounded.Delete, contentDescription = "Remove") }
     }
 }
@@ -1497,54 +1539,68 @@ private fun AddToPlaylistDialog(
 private fun AddToQueueDialog(
     track: Track,
     hasMusicQueue: Boolean,
+    onSave: () -> Unit,
     onPlayNext: () -> Unit,
     onAddToEnd: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (hasMusicQueue) "Queue “${track.title}”" else "Play “${track.title}”") },
+        title = { MaterialText(track.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         text = {
-            Text(
-                if (hasMusicQueue) {
-                    "Choose where this licensed track should be added."
-                } else {
-                    "This will start a new music queue."
-                },
-            )
-        },
-        confirmButton = {
-            TextButton(onClick = onPlayNext) {
-                Text(if (hasMusicQueue) "Play next" else "Play now")
+            Column {
+                if (track.playbackMode == PlaybackMode.HOME_LIBRARY) {
+                    Text("Home Music • Personal streaming", fontSize = 13.sp)
+                }
+                TextButton(onClick = onPlayNext, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (hasMusicQueue) "Play next" else "Play now")
+                }
+                if (hasMusicQueue) TextButton(onClick = onAddToEnd, modifier = Modifier.fillMaxWidth()) {
+                    Text("Add to end")
+                }
+                TextButton(onClick = onSave, modifier = Modifier.fillMaxWidth()) { Text("Add to playlist") }
             }
         },
-        dismissButton = {
-            Row {
-                if (hasMusicQueue) TextButton(onClick = onAddToEnd) { Text("Add to end") }
-                TextButton(onClick = onDismiss) { Text("Cancel") }
-            }
-        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
 
 @Composable
-private fun CreatePlaylistDialog(onCreate: (String) -> Unit, onDismiss: () -> Unit) {
+private fun CreatePlaylistDialog(onCreate: suspend (String) -> Boolean, onDismiss: () -> Unit) {
     var name by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!saving) onDismiss() },
         title = { Text("New playlist") },
         text = {
             OutlinedTextField(
                 value = name,
-                onValueChange = { if (it.length <= 50) name = it },
+                onValueChange = { if (it.length <= 50) name = it; error = null },
                 label = { Text("Playlist name") },
+                enabled = !saving, isError = error != null,
+                supportingText = { error?.let { Text(it) } },
                 singleLine = true,
             )
         },
         confirmButton = {
-            Button(onClick = { onCreate(name) }, enabled = name.isNotBlank()) { Text("Create") }
+            Button(enabled = name.isNotBlank() && !saving, onClick = {
+                saving = true
+                scope.launch {
+                    try {
+                        if (onCreate(name)) onDismiss() else error = "This playlist name is already taken."
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        error = "Could not save the playlist. Try again."
+                    } finally {
+                        saving = false
+                    }
+                }
+            }) { Text("Create") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(enabled = !saving, onClick = onDismiss) { Text("Cancel") } },
     )
 }
 

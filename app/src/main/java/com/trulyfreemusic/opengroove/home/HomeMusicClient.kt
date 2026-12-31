@@ -79,9 +79,11 @@ internal fun digest(algorithm: String, value: String): String = MessageDigest.ge
     .digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
 internal fun encodeHome(value: String): String = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 
+internal const val HOME_UNAVAILABLE = "Could not reach Home Music. Check your connection and server address."
+
 class HomeMusicException(val uiMessage: String) : IOException(uiMessage)
 
-data class HomeAlbum(val id: String, val title: String, val artist: String, val songCount: Int)
+data class HomeAlbum(val id: String, val title: String, val artist: String, val songCount: Int, val artwork: String = "", val year: Int = 0)
 data class HomeSearchResult(val albums: List<HomeAlbum>, val songs: List<Track>)
 
 class HomeMusicClient(
@@ -89,7 +91,7 @@ class HomeMusicClient(
     private val transport: (String) -> String = ::readHomeJson,
 ) {
     fun url(endpoint: String, parameters: Map<String, String> = emptyMap(), salt: String = randomSalt()): String {
-        require(endpoint in setOf("ping", "getAlbumList2", "getAlbum", "search3", "stream"))
+        require(endpoint in setOf("ping", "getAlbumList2", "getAlbum", "search3", "stream", "getCoverArt"))
         val auth = linkedMapOf(
             "u" to config.username, "t" to digest("MD5", config.password + salt), "s" to salt,
             "v" to "1.16.1", "c" to "OpenGroove", "f" to "json",
@@ -105,7 +107,10 @@ class HomeMusicClient(
     )).optJSONObject("albumList2")?.albums("album").orEmpty()
 
     fun album(id: String): List<Track> = request("getAlbum", mapOf("id" to id))
-        .optJSONObject("album")?.songs("song").orEmpty()
+        .optJSONObject("album")?.let { album ->
+            val fallback = album.coverReference()
+            album.songs("song").map { if (it.artworkUrl.isEmpty()) it.copy(artworkUrl = fallback) else it }
+        }.orEmpty()
 
     fun search(query: String, albumOffset: Int = 0, songOffset: Int = 0): HomeSearchResult {
         val result = request("search3", mapOf(
@@ -115,12 +120,24 @@ class HomeMusicClient(
         return HomeSearchResult(result.albums("album"), result.songs("song"))
     }
 
-    fun streamUrl(reference: String): String {
+    private fun resolveId(reference: String, scheme: String): String {
         val uri = URI(reference)
-        require(uri.scheme == "home-music" && config.ownsReference(uri.host) && uri.rawQuery == null && uri.fragment == null)
+        require(uri.scheme == scheme && config.ownsReference(uri.host) && uri.rawUserInfo == null &&
+            uri.port == -1 && uri.rawQuery == null && uri.fragment == null)
         val segment = uri.rawPath.removePrefix("/")
         require(segment.isNotBlank() && !segment.contains('/'))
-        val id = URLDecoder.decode(segment, "UTF-8")
+        return URLDecoder.decode(segment, "UTF-8")
+    }
+
+    private fun JSONObject.coverReference(): String = optString("coverArt").takeIf { it.isNotBlank() && it != "null" }
+        ?.let { "home-cover://${config.accountKey}/${encodeHome(it)}" }.orEmpty()
+
+    internal fun coverUrl(reference: String) = url("getCoverArt", mapOf(
+        "id" to resolveId(reference, "home-cover"), "size" to "512",
+    ))
+
+    fun streamUrl(reference: String): String {
+        val id = resolveId(reference, "home-music")
         return url("stream", mapOf("id" to id, "format" to "mp3", "maxBitRate" to "192"))
     }
 
@@ -134,12 +151,15 @@ class HomeMusicClient(
             }
             return root
         } catch (error: HomeMusicException) { throw error }
-        catch (_: Exception) { throw HomeMusicException("Home Music is unavailable. Check home Wi-Fi and the server.") }
+        catch (_: Exception) { throw HomeMusicException(HOME_UNAVAILABLE) }
     }
 
     private fun JSONObject.albums(key: String): List<HomeAlbum> = optJSONArray(key)?.let { array ->
         (0 until array.length()).mapNotNull { i -> array.optJSONObject(i)?.let { album ->
-            album.optString("id").takeIf(String::isNotBlank)?.let { HomeAlbum(it, album.optString("name"), album.optString("artist"), album.optInt("songCount")) }
+            album.optString("id").takeIf(String::isNotBlank)?.let { HomeAlbum(
+                it, album.optString("name"), album.optString("artist"), album.optInt("songCount"),
+                album.coverReference(), album.optInt("year"),
+            ) }
         } }
     }.orEmpty()
 
@@ -149,8 +169,8 @@ class HomeMusicClient(
             if (id.isBlank() || song.optBoolean("isDir") || song.optBoolean("isVideo")) null else Track(
                 id = "home:${config.accountKey}:$id", title = song.optString("title").ifBlank { id },
                 artist = song.optString("artist"), album = song.optString("album"),
-                durationSeconds = song.optInt("duration"), artworkUrl = "", providerName = "Home Music",
-                streamUrl = "home-music://${config.accountKey}/${encodeHome(id)}", sourceUrl = config.server,
+                durationSeconds = song.optInt("duration"), artworkUrl = song.coverReference(), providerName = "Home Music",
+                streamUrl = "home-music://${config.accountKey}/${encodeHome(id)}", sourceUrl = "",
                 licenseUrl = "", playbackMode = PlaybackMode.HOME_LIBRARY,
             )
         } }
@@ -169,7 +189,11 @@ private fun readHomeJson(url: String): String {
         connection.readTimeout = 15_000
         connection.instanceFollowRedirects = false
         connection.setRequestProperty("Accept", "application/json")
-        if (connection.responseCode != 200) throw HomeMusicException("Home Music is unavailable. Check home Wi-Fi and the server.")
+        when (connection.responseCode) {
+            200 -> Unit
+            401, 403 -> throw HomeMusicException("Home Music sign-in failed. Check the account and password.")
+            else -> throw HomeMusicException(HOME_UNAVAILABLE)
+        }
         return connection.inputStream.bufferedReader().use { reader ->
             // Bound untrusted metadata; never load audio through this path.
             val buffer = CharArray(8192)

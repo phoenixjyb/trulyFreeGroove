@@ -82,6 +82,64 @@ class HomeMusicClientTest {
         assertEquals("folder/家 + song", params(client.streamUrl("home-music://${config.accountKey}/${encodeHome("folder/家 + song")}"))["id"])
         assertTrue(runCatching { HomeMusicClient(HomeMusicConfig(config.server, "other", "pw")).streamUrl(song.streamUrl) }.isFailure)
     }
+    @Test fun serverAndAuthenticationNeverEnterHomeMusicTrackMetadata() {
+        val client = HomeMusicClient(config) {
+            response(""" "album":{"coverArt":"art/a + 音","song":[{"id":"song1","title":"Song"}]} """)
+        }
+        val song = client.album("a").single()
+        assertEquals("", song.sourceUrl)
+        assertFalse(song.toString().contains(config.server))
+        assertFalse(song.toString().contains(config.username))
+        assertFalse(song.toString().contains(config.password))
+        assertTrue(song.artworkUrl.startsWith("home-cover://${config.accountKey}/"))
+        assertFalse(song.artworkUrl.contains('?'))
+        val art = client.coverUrl(song.artworkUrl)
+        assertEquals("art/a + 音", params(art)["id"])
+        assertEquals("512", params(art)["size"])
+        assertNotEquals(art, client.coverUrl(song.artworkUrl))
+        val other = HomeMusicClient(HomeMusicConfig(config.server, "other", "pw"))
+        for (bad in listOf(song.streamUrl, song.artworkUrl + "?t=secret", "https://example.org/cover")) {
+            assertThrows(IllegalArgumentException::class.java) { client.coverUrl(bad) }
+        }
+        assertThrows(IllegalArgumentException::class.java) { other.coverUrl(song.artworkUrl) }
+    }
+
+    @Test fun metadataMapsLargeAndMissingCoversSafely() {
+        val client = HomeMusicClient(config) {
+            response(""" "albumList2":{"album":[{"id":"a","coverArt":"abc","year":2020},{"id":"b","coverArt":null}]} """)
+        }
+        val albums = client.albums()
+        assertEquals(2020, albums[0].year)
+        assertEquals("abc", params(client.coverUrl(albums[0].artwork))["id"])
+        assertTrue(albums[1].artwork.isBlank())
+        val image = byteArrayOf(1, 2, 3)
+        assertArrayEquals(image, readCoverBytes(image.inputStream()))
+        assertNull(readCoverBytes(ByteArray(2 * 1024 * 1024 + 1).inputStream()))
+    }
+
+    @Test fun savedAccountOnlyBrowsesOnFirstVisitAndExplainsEmptyPages() {
+        val saved = HomeMusicState(configured = true)
+        assertTrue(saved.needsInitialBrowse)
+        assertFalse(HomeMusicState().needsInitialBrowse)
+        assertNull(saved.emptyMessage)
+        val page = saved.copy(visited = true)
+        assertFalse(page.needsInitialBrowse)
+        assertTrue(page.emptyMessage!!.contains("scan"))
+        assertNull(page.copy(loading = true).emptyMessage)
+        assertNull(page.copy(error = HOME_UNAVAILABLE).emptyMessage)
+        assertTrue(page.copy(searching = true).emptyMessage!!.contains("No matches"))
+        val album = HomeAlbum("a","A","Artist",0)
+        val detail = page.copy(albums = listOf(album), selectedAlbum = album, searching = true)
+        assertEquals("No playable tracks in this album.", detail.emptyMessage)
+    }
+
+    @Test fun networkFailureIsRedactedAndIndependentOfWiFi() {
+        val client = HomeMusicClient(config) { throw java.io.IOException(config.server) }
+        val failure = assertThrows(HomeMusicException::class.java) { client.ping() }
+        assertEquals(HOME_UNAVAILABLE, failure.uiMessage)
+        assertFalse(failure.uiMessage.contains("Wi-Fi"))
+    }
+
     @Test fun serverErrorsAreRedactedAndEmptyLibrariesWork() {
         val empty = HomeMusicClient(config) { response("\"searchResult3\":{}") }
         assertTrue(empty.search("x").songs.isEmpty())

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="youtube_search_unavailable">應用程式內搜尋暫時無法使用</string>
+    <string name="youtube_search_external_help">你仍可在 YouTube 上搜尋和觀看。</string>
+    <string name="youtube_refresh_details">重新整理影片詳情</string>
+    <string name="youtube_refreshing_details">正在重新整理…</string>
+    <string name="youtube_saved_link">已儲存的連結 · %1$s</string>
+    <string name="youtube_details_unavailable">影片詳情暫時無法顯示</string>
+    <string name="youtube_remove_saved_link">移除已儲存的連結</string>
+    <string name="youtube_open_saved_link">在 YouTube 開啟</string>
+</resources>

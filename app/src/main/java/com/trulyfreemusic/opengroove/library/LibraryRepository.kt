@@ -8,10 +8,14 @@ import com.trulyfreemusic.opengroove.podcast.PodcastProgressPolicy
 import com.trulyfreemusic.opengroove.podcast.PodcastShow
 import com.trulyfreemusic.opengroove.radio.RadioStation
 import com.trulyfreemusic.opengroove.radio.toRadioStationOrNull
+import com.trulyfreemusic.opengroove.youtube.YouTubePlaybackPolicy
 import com.trulyfreemusic.opengroove.youtube.YouTubeVideo
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.transformLatest
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -34,9 +38,22 @@ class LibraryRepository(private val context: Context) {
     val recentStations: Flow<List<RadioStation>> =
         dao.observeRecentStations().map { stations -> stations.map(RecentStationEntity::toRadioStation) }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     val savedYouTubeVideos: Flow<List<YouTubeVideo>> =
-        dao.observeSavedYouTubeVideos(System.currentTimeMillis() - YOUTUBE_METADATA_MAX_AGE_MS)
-            .map { videos -> videos.map(SavedYouTubeVideoEntity::toYouTubeVideo) }
+        dao.observeSavedYouTubeVideos().transformLatest { videos ->
+            val now = System.currentTimeMillis()
+            emit(videos.map { it.toYouTubeVideo(now) })
+            if (videos.any { it.metadataRefreshedAtMs != 0L && !it.hasFreshMetadata(now) }) {
+                clearExpiredYouTubeMetadata(now)
+            } else {
+                val nextExpiry = videos.filter { it.hasFreshMetadata(now) }
+                    .minOfOrNull { it.metadataRefreshedAtMs + YOUTUBE_METADATA_MAX_AGE_MS }
+                if (nextExpiry != null) {
+                    delay((nextExpiry - now).coerceAtLeast(1L))
+                    clearExpiredYouTubeMetadata()
+                }
+            }
+        }
 
     val subscriptions: Flow<List<PodcastShow>> =
         dao.observeSubscriptions().map { shows -> shows.map(PodcastShowEntity::toPodcastShow) }
@@ -48,6 +65,7 @@ class LibraryRepository(private val context: Context) {
         dao.subscribedPodcastShows().map(PodcastShowEntity::toPodcastShow)
 
     suspend fun migrateLegacyData() {
+        dao.clearHomeMusicSourceUrls()
         val migrationPreferences = context.getSharedPreferences("open_groove_room_migration", Context.MODE_PRIVATE)
         if (migrationPreferences.getBoolean(MIGRATION_KEY, false)) return
 
@@ -68,10 +86,12 @@ class LibraryRepository(private val context: Context) {
         migrationPreferences.edit().putBoolean(MIGRATION_KEY, true).apply()
     }
 
-    suspend fun createPlaylist(name: String): Boolean {
+    suspend fun createPlaylist(name: String, first: Track?): Boolean {
         val cleanName = name.trim()
         if (cleanName.isBlank() || cleanName.length > 50) return false
-        return dao.insertPlaylist(PlaylistEntity(cleanName, System.currentTimeMillis())) != -1L
+        return dao.createPlaylistWithTrack(
+            PlaylistEntity(cleanName, System.currentTimeMillis()), first?.toEntity(cleanName, 0),
+        )
     }
 
     suspend fun addToPlaylist(playlistName: String, track: Track) {
@@ -94,29 +114,24 @@ class LibraryRepository(private val context: Context) {
     suspend fun clearRecentStations() = dao.clearRecentStations()
 
     suspend fun toggleSavedYouTubeVideo(video: YouTubeVideo) {
-        val existing = dao.savedYouTubeVideo(video.videoId)
-        val freshAfter = System.currentTimeMillis() - YOUTUBE_METADATA_MAX_AGE_MS
-        if (existing != null && existing.metadataRefreshedAtMs >= freshAfter) {
-            dao.deleteSavedYouTubeVideo(video.videoId)
-        } else {
-            dao.upsertSavedYouTubeVideo(
-                video.toEntity(savedAt = existing?.savedAt ?: System.currentTimeMillis()),
-            )
-        }
+        if (!YouTubePlaybackPolicy.isCanonicalVideoId(video.videoId)) return
+        val now = System.currentTimeMillis()
+        val saved = video.toEntity(savedAt = now)
+        dao.toggleSavedYouTubeVideo(if (saved.hasFreshMetadata(now)) saved else saved.withoutMetadata())
     }
 
-    suspend fun staleSavedYouTubeVideoIds(): List<String> =
-        dao.staleSavedYouTubeVideoIds(System.currentTimeMillis() - YOUTUBE_METADATA_MAX_AGE_MS)
+    suspend fun clearExpiredYouTubeMetadata(now: Long = System.currentTimeMillis()) =
+        dao.clearExpiredYouTubeMetadata(now - YOUTUBE_METADATA_MAX_AGE_MS, now)
+
+    suspend fun savedYouTubeVideoIdsWithoutMetadata(): List<String> =
+        dao.savedYouTubeVideoIdsWithoutMetadata()
 
     suspend fun refreshSavedYouTubeVideos(videos: List<YouTubeVideo>) {
+        val now = System.currentTimeMillis()
         videos.forEach { video ->
-            val existing = dao.savedYouTubeVideo(video.videoId) ?: return@forEach
-            dao.upsertSavedYouTubeVideo(video.toEntity(savedAt = existing.savedAt))
+            val metadata = video.toEntity(savedAt = 0L)
+            if (metadata.hasFreshMetadata(now)) dao.applySavedYouTubeVideoRefresh(metadata)
         }
-    }
-
-    suspend fun deleteSavedYouTubeVideos(videoIds: List<String>) {
-        if (videoIds.isNotEmpty()) dao.deleteSavedYouTubeVideos(videoIds)
     }
 
     fun episodes(feedUrl: String): Flow<List<PodcastEpisode>> =
@@ -125,27 +140,22 @@ class LibraryRepository(private val context: Context) {
     suspend fun cachedEpisodes(feedUrl: String): List<PodcastEpisode> =
         dao.podcastEpisodes(feedUrl).map(PodcastEpisodeEntity::toPodcastEpisode)
 
-    suspend fun upsertPodcast(show: PodcastShow, episodes: List<PodcastEpisode>, subscribed: Boolean? = null) {
-        val existing = dao.podcastShow(show.feedUrl)
+    suspend fun upsertPodcast(
+        show: PodcastShow,
+        episodes: List<PodcastEpisode>,
+        requireSubscription: Boolean = false,
+    ) {
         val now = System.currentTimeMillis()
-        dao.upsertPodcastShow(
-            show.toEntity(
-                subscribed = subscribed ?: existing?.subscribed ?: show.subscribed,
-                subscribedAt = existing?.subscribedAt?.takeIf { it > 0 } ?: now,
-                refreshedAt = now,
-            ),
+        dao.savePodcastFeed(
+            show = show.toEntity(subscribed = false, subscribedAt = now, refreshedAt = now),
+            episodes = episodes.take(MAX_CACHED_EPISODES_PER_FEED).map(PodcastEpisode::toEntity),
+            requireSubscription = requireSubscription,
         )
-        dao.replacePodcastMetadata(show.feedUrl, episodes.take(MAX_CACHED_EPISODES_PER_FEED).map(PodcastEpisode::toEntity))
         dao.pruneUnsubscribedPodcastCache(MAX_CACHED_UNSUBSCRIBED_FEEDS)
     }
 
     suspend fun setPodcastSubscribed(show: PodcastShow, subscribed: Boolean) {
-        val existing = dao.podcastShow(show.feedUrl)
-        if (existing == null) {
-            dao.upsertPodcastShow(show.toEntity(subscribed, System.currentTimeMillis(), 0L))
-        } else {
-            dao.setPodcastSubscribed(show.feedUrl, subscribed, System.currentTimeMillis())
-        }
+        dao.updatePodcastSubscription(show.toEntity(subscribed, System.currentTimeMillis(), 0L))
         dao.pruneUnsubscribedPodcastCache(MAX_CACHED_UNSUBSCRIBED_FEEDS)
     }
 
@@ -182,7 +192,6 @@ class LibraryRepository(private val context: Context) {
         const val MIGRATION_KEY = "preferences_to_room_v1"
         const val MAX_CACHED_EPISODES_PER_FEED = 250
         const val MAX_CACHED_UNSUBSCRIBED_FEEDS = 10
-        const val YOUTUBE_METADATA_MAX_AGE_MS = 30L * 24L * 60L * 60L * 1_000L
     }
 }
 
@@ -237,7 +246,7 @@ private fun Track.toEntity(playlistName: String, position: Int) = PlaylistTrackE
     artworkUrl = artworkUrl,
     providerName = providerName,
     streamUrl = streamUrl,
-    sourceUrl = sourceUrl,
+    sourceUrl = if (playbackMode == PlaybackMode.HOME_LIBRARY) "" else sourceUrl,
     licenseUrl = licenseUrl,
     playbackMode = playbackMode.name,
 )
@@ -251,7 +260,7 @@ private fun PlaylistTrackEntity.toTrack() = Track(
     artworkUrl = artworkUrl,
     providerName = providerName,
     streamUrl = streamUrl,
-    sourceUrl = sourceUrl,
+    sourceUrl = if (playbackMode == PlaybackMode.HOME_LIBRARY.name) "" else sourceUrl,
     licenseUrl = licenseUrl,
     playbackMode = runCatching { PlaybackMode.valueOf(playbackMode) }.getOrDefault(PlaybackMode.EXTERNAL_ONLY),
 )
@@ -270,18 +279,39 @@ private fun YouTubeVideo.toEntity(savedAt: Long) = SavedYouTubeVideoEntity(
     savedAt = savedAt,
 )
 
-private fun SavedYouTubeVideoEntity.toYouTubeVideo() = YouTubeVideo(
-    videoId = videoId,
-    title = title,
-    channelTitle = channelTitle,
-    thumbnailUrl = thumbnailUrl,
-    durationSeconds = durationSeconds,
-    publishedAtMs = publishedAtMs,
-    embeddable = embeddable,
-    madeForKids = madeForKids,
-    isLive = isLive,
-    metadataRefreshedAtMs = metadataRefreshedAtMs,
+internal const val YOUTUBE_METADATA_MAX_AGE_MS = 30L * 24L * 60L * 60L * 1_000L
+
+internal fun SavedYouTubeVideoEntity.hasFreshMetadata(now: Long): Boolean =
+    metadataRefreshedAtMs > 0L && metadataRefreshedAtMs <= now &&
+        metadataRefreshedAtMs > now - YOUTUBE_METADATA_MAX_AGE_MS
+
+private fun SavedYouTubeVideoEntity.withoutMetadata() = copy(
+    title = "",
+    channelTitle = "",
+    thumbnailUrl = "",
+    durationSeconds = 0,
+    publishedAtMs = 0L,
+    embeddable = false,
+    madeForKids = null,
+    isLive = false,
+    metadataRefreshedAtMs = 0L,
 )
+
+internal fun SavedYouTubeVideoEntity.toYouTubeVideo(now: Long): YouTubeVideo {
+    val metadata = if (hasFreshMetadata(now)) this else withoutMetadata()
+    return YouTubeVideo(
+        videoId = videoId,
+        title = metadata.title,
+        channelTitle = metadata.channelTitle,
+        thumbnailUrl = metadata.thumbnailUrl,
+        durationSeconds = metadata.durationSeconds,
+        publishedAtMs = metadata.publishedAtMs,
+        embeddable = metadata.embeddable,
+        madeForKids = metadata.madeForKids,
+        isLive = metadata.isLive,
+        metadataRefreshedAtMs = metadata.metadataRefreshedAtMs,
+    )
+}
 
 private fun RadioStation.toSavedEntity(timestamp: Long) = SavedStationEntity(
     stationId = id, name = name, streamUrl = streamUrl, homepageUrl = homepageUrl,

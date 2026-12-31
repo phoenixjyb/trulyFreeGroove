@@ -52,10 +52,10 @@ fun Track.toMediaItem(): MediaItem {
         putString(FIELD_ARTIST, artist)
         putString(FIELD_ALBUM, album)
         putInt(FIELD_DURATION, durationSeconds)
-        putString(FIELD_ARTWORK, artworkUrl)
+        putString(FIELD_ARTWORK, playbackArtworkReference(playbackMode, artworkUrl))
         putString(FIELD_PROVIDER, providerName)
         putString(FIELD_STREAM, streamUrl)
-        putString(FIELD_SOURCE, sourceUrl)
+        if (playbackMode != PlaybackMode.HOME_LIBRARY) putString(FIELD_SOURCE, sourceUrl)
         putString(FIELD_LICENSE, licenseUrl)
         putString(FIELD_PLAYBACK_MODE, playbackMode.name)
     }
@@ -68,7 +68,7 @@ fun Track.toMediaItem(): MediaItem {
                 .setTitle(title)
                 .setArtist(artist)
                 .setAlbumTitle(album)
-                .setArtworkUri(artworkUrl.toUriOrNull())
+                .setArtworkUri(artworkUrl.takeUnless { playbackMode == PlaybackMode.HOME_LIBRARY }?.toUriOrNull())
                 .setExtras(extras)
                 .build(),
         )
@@ -149,20 +149,21 @@ fun MediaItem.toTrackOrNull(): Track? {
     val id = extras.getString(FIELD_ID).orEmpty()
     val title = extras.getString(FIELD_NAME).orEmpty()
     if (id.isBlank() || title.isBlank()) return null
+    val mode = runCatching {
+        PlaybackMode.valueOf(extras.getString(FIELD_PLAYBACK_MODE).orEmpty())
+    }.getOrDefault(PlaybackMode.EXTERNAL_ONLY)
     return Track(
         id = id,
         title = title,
         artist = extras.getString(FIELD_ARTIST).orEmpty(),
         album = extras.getString(FIELD_ALBUM).orEmpty(),
         durationSeconds = extras.getInt(FIELD_DURATION),
-        artworkUrl = extras.getString(FIELD_ARTWORK).orEmpty(),
+        artworkUrl = playbackArtworkReference(mode, extras.getString(FIELD_ARTWORK).orEmpty()),
         providerName = extras.getString(FIELD_PROVIDER).orEmpty(),
         streamUrl = extras.getString(FIELD_STREAM).orEmpty(),
-        sourceUrl = extras.getString(FIELD_SOURCE).orEmpty(),
+        sourceUrl = if (mode == PlaybackMode.HOME_LIBRARY) "" else extras.getString(FIELD_SOURCE).orEmpty(),
         licenseUrl = extras.getString(FIELD_LICENSE).orEmpty(),
-        playbackMode = runCatching {
-            PlaybackMode.valueOf(extras.getString(FIELD_PLAYBACK_MODE).orEmpty())
-        }.getOrDefault(PlaybackMode.EXTERNAL_ONLY),
+        playbackMode = mode,
     )
 }
 

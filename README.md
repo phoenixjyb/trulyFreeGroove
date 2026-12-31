@@ -37,8 +37,10 @@ The app intentionally has no YouTube downloader, stream extractor, hidden player
 
 Open **Library → Home Music** and enter your Navidrome server URL, playback
 username, and password. Use a private IPv4 address on home Wi-Fi or an HTTPS
-hostname for access away from home. Browse albums, search albums/artists/songs, play an
-album, or add songs next/last to the existing music queue. Shuffle, repeat,
+hostname for access away from home. Browse album covers or search by title or
+artist. Open an album and choose **Play all**, or use a song’s **…** menu
+to play it next, add it to the queue, or save it to a playlist. Back returns
+from the album to the previous results. Shuffle, repeat,
 reordering, queue restoration, background audio and system media controls use
 the existing Android Media3 service. Disconnect clears credentials and stops an
 active queue containing Home Music. Reconnecting with a different account does
@@ -46,6 +48,8 @@ not grant access to saved references from the previous account.
 
 Credentials are encrypted with Android Keystore and excluded from backup.
 Saved queues contain opaque library references, never authenticated URLs.
+The app restores up to 500 tracks around the current song. A restored private
+queue waits for Play before loading audio.
 Use HTTP only on trusted home Wi-Fi. For remote streaming, enter the final
 HTTPS URL with a certificate the phone trusts. The same HTTPS address opens
 Navidrome's sign-in page in a browser. The app does not cache audio offline.
@@ -67,6 +71,15 @@ tracks prepared without changing originals. See [server preparation, format
 policy and Windows handoff](docs/home-music-server.md). Real collection paths
 are configured on the server. Generated fixtures are available for testing.
 Home Music is available on Android. iPhone users can use Navidrome in a browser.
+
+## Home Music web player
+
+Run `node web/server.mjs` from the repository root with Node 22 or later.
+Open [OpenGroove on this computer](http://127.0.0.1:8787) and use the original
+preview clips, or choose **Connect** to sign in to the configured Navidrome
+library. The player reads `OG_SERVER` or the ignored Android setting
+`HOME_MUSIC_DEFAULT_SERVER`. See the [web player guide](web/README.md)
+for configuration, the proxy-aware launcher, tests and session limits.
 
 ## Podcasts
 

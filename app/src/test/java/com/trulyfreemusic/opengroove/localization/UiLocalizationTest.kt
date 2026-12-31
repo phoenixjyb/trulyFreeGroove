@@ -5,6 +5,19 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class UiLocalizationTest {
+    @Test fun homeMusicAndPlayerActionsUseTheInterfaceLanguage() {
+        val keys = listOf("Search","Load more","Previous track","Next track","Move up","Move down",
+            "Turn shuffle on","Remove from queue","Back to music","Queue track","Featured album",
+            "No matches. Try a different title or artist.","No playable tracks in this album.",
+            "Listen over home Wi-Fi or HTTPS.", "Could not reach Home Music. Check your connection and server address.")
+        for (key in keys) {
+            assertEquals(key, localizeUiText(key, UiLanguage.ENGLISH))
+            for (language in listOf(UiLanguage.SIMPLIFIED_CHINESE, UiLanguage.TRADITIONAL_CHINESE)) {
+                org.junit.Assert.assertNotEquals(key, localizeUiText(key, language))
+            }
+        }
+    }
+
     @Test fun homeMusicKeepsTheTwoChineseInterfacesDistinct() {
         assertEquals("家庭音乐", localizeUiText("Home Music", UiLanguage.SIMPLIFIED_CHINESE))
         assertEquals("家庭音樂", localizeUiText("Home Music", UiLanguage.TRADITIONAL_CHINESE))
