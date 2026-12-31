@@ -1,6 +1,7 @@
 package com.trulyfreemusic.opengroove.playback
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,10 +23,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
@@ -35,6 +38,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
@@ -46,19 +50,57 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
 import coil.compose.AsyncImage
+import com.trulyfreemusic.opengroove.localization.UiLanguage
+import com.trulyfreemusic.opengroove.localization.localizeUiText
 import com.trulyfreemusic.opengroove.model.Track
+
+enum class MusicPlaybackStatus(val label: String, val action: String) {
+    PLAYING("Now playing", "Pause"),
+    BUFFERING("Buffering…", "Pause"),
+    PAUSED("Paused", "Play"),
+    FAILED("Playback failed", "Retry"),
+    ENDED("Playback ended", "Replay"),
+}
+
+@Composable
+private fun MusicPlaybackButton(status: MusicPlaybackStatus, size: Dp, onToggle: () -> Unit) {
+    val buffering = status == MusicPlaybackStatus.BUFFERING
+    val icon = when (status) {
+        MusicPlaybackStatus.PLAYING, MusicPlaybackStatus.BUFFERING -> Icons.Rounded.Pause
+        MusicPlaybackStatus.PAUSED -> Icons.Rounded.PlayArrow
+        MusicPlaybackStatus.FAILED, MusicPlaybackStatus.ENDED -> Icons.Rounded.Replay
+    }
+    FilledIconButton(onClick = onToggle, modifier = Modifier.size(size)) {
+        Box(contentAlignment = Alignment.Center) {
+            if (buffering) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(size * 0.75f),
+                    color = LocalContentColor.current,
+                    strokeWidth = 2.dp,
+                )
+            }
+            val language = UiLanguage.fromLocale(LocalConfiguration.current.locales[0])
+            Icon(
+                icon,
+                contentDescription = localizeUiText(status.action, language),
+                modifier = Modifier.size(size * if (buffering) 0.4f else 0.56f),
+            )
+        }
+    }
+}
 
 @Composable
 fun MusicMiniPlayer(
     track: Track,
-    isPlaying: Boolean,
-    isBuffering: Boolean,
+    status: MusicPlaybackStatus,
     positionMs: Long,
     durationMs: Long,
     queueSize: Int,
@@ -93,6 +135,9 @@ fun MusicMiniPlayer(
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     MaterialText(track.title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(status.label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                        color = if (status == MusicPlaybackStatus.FAILED) MaterialTheme.colorScheme.error
+                            else MaterialTheme.colorScheme.onSurfaceVariant)
                     MaterialText(
                         if (queueSize > 1) "${track.artist} • $queueSize in queue" else track.artist,
                         fontSize = 12.sp,
@@ -103,16 +148,7 @@ fun MusicMiniPlayer(
                 IconButton(onClick = onPrevious, enabled = queueSize > 1) {
                     Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous track")
                 }
-                FilledIconButton(onClick = onToggle) {
-                    if (isBuffering) {
-                        CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(
-                            if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = "Play or pause",
-                        )
-                    }
-                }
+                MusicPlaybackButton(status, 48.dp, onToggle)
                 IconButton(onClick = onNext, enabled = queueSize > 1) {
                     Icon(Icons.Rounded.SkipNext, contentDescription = "Next track")
                 }
@@ -126,8 +162,7 @@ fun MusicPlayerScreen(
     track: Track,
     queue: List<Track>,
     currentIndex: Int,
-    isPlaying: Boolean,
-    isBuffering: Boolean,
+    status: MusicPlaybackStatus,
     positionMs: Long,
     durationMs: Long,
     shuffleEnabled: Boolean,
@@ -156,12 +191,21 @@ fun MusicPlayerScreen(
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back to music")
                     }
-                    Text("Now playing", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    Text(status.label, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 }
             }
             item {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                    AsyncImage(
+                    if (track.artworkUrl.isBlank()) {
+                        Box(
+                            Modifier.size(230.dp).clip(RoundedCornerShape(28.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.Album, contentDescription = null,
+                                modifier = Modifier.size(100.dp), tint = MaterialTheme.colorScheme.secondary)
+                        }
+                    } else AsyncImage(
                         model = track.artworkUrl,
                         contentDescription = "${track.title} artwork",
                         contentScale = ContentScale.Crop,
@@ -172,6 +216,10 @@ fun MusicPlayerScreen(
                     MaterialText(track.artist, color = MaterialTheme.colorScheme.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (track.album.isNotBlank()) {
                         MaterialText(track.album, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    }
+                    if (track.providerName == "Home Music") {
+                        Text("Home Music • Personal streaming", fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.secondary)
                     }
                     Spacer(Modifier.height(12.dp))
                     Slider(
@@ -195,14 +243,7 @@ fun MusicPlayerScreen(
                         IconButton(onClick = onPrevious, enabled = queue.size > 1) {
                             Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous track", Modifier.size(34.dp))
                         }
-                        FilledIconButton(onClick = onToggle, modifier = Modifier.size(64.dp)) {
-                            if (isBuffering) CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.dp)
-                            else Icon(
-                                if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = "Play or pause",
-                                modifier = Modifier.size(34.dp),
-                            )
-                        }
+                        MusicPlaybackButton(status, 64.dp, onToggle)
                         IconButton(onClick = onNext, enabled = queue.size > 1) {
                             Icon(Icons.Rounded.SkipNext, contentDescription = "Next track", Modifier.size(34.dp))
                         }

@@ -5,6 +5,17 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class UiLocalizationTest {
+    @Test fun homeMusicKeepsTheTwoChineseInterfacesDistinct() {
+        assertEquals("家庭音乐", localizeUiText("Home Music", UiLanguage.SIMPLIFIED_CHINESE))
+        assertEquals("家庭音樂", localizeUiText("Home Music", UiLanguage.TRADITIONAL_CHINESE))
+        assertEquals("DNS 主机名必须使用具有有效证书的 HTTPS。HTTP 仅适用于局域网内的私有 IPv4 地址。",
+            localizeUiText("Use HTTPS with a valid certificate for DNS hostnames. HTTP is limited to private LAN IPv4 addresses.", UiLanguage.SIMPLIFIED_CHINESE))
+        assertEquals("DNS 主機名稱必須使用具有有效憑證的 HTTPS。HTTP 僅適用於區域網路內的私人 IPv4 位址。",
+            localizeUiText("Use HTTPS with a valid certificate for DNS hostnames. HTTP is limited to private LAN IPv4 addresses.", UiLanguage.TRADITIONAL_CHINESE))
+        assertEquals("用户名", localizeUiText("Username", UiLanguage.SIMPLIFIED_CHINESE))
+        assertEquals("使用者名稱", localizeUiText("Username", UiLanguage.TRADITIONAL_CHINESE))
+    }
+
     @Test fun localeDefaultsDistinguishEnglishSimplifiedAndTraditionalChinese() {
         assertEquals(UiLanguage.ENGLISH, UiLanguage.fromLocale(Locale.forLanguageTag("en-GB")))
         assertEquals(UiLanguage.SIMPLIFIED_CHINESE, UiLanguage.fromLocale(Locale.forLanguageTag("zh-CN")))

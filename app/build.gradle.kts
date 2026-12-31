@@ -1,3 +1,4 @@
+import java.net.URI
 import java.util.Properties
 
 plugins {
@@ -15,6 +16,19 @@ val configuredJamendoClientId =
 val configuredYouTubeApiKey =
     localProperties.getProperty("YOUTUBE_API_KEY") ?: System.getenv("YOUTUBE_API_KEY").orEmpty()
 
+fun homeMusicOrigin(name: String): String {
+    val value = localProperties.getProperty(name, "").trim().trimEnd('/').lowercase()
+    if (value.isEmpty()) return ""
+    val uri = runCatching { URI(value) }.getOrNull()
+    require(uri?.host != null && uri.scheme == "https" && uri.rawAuthority == uri.host +
+        (if (uri.port == -1) "" else ":${uri.port}") &&
+        (uri.port == -1 || uri.port in 1..65535) && uri.rawPath.isEmpty() &&
+        uri.rawQuery == null && uri.rawFragment == null) {
+        "$name must be an HTTPS origin without credentials, path, query or fragment"
+    }
+    return value
+}
+
 android {
     namespace = "com.trulyfreemusic.opengroove"
     compileSdk = 36
@@ -27,6 +41,9 @@ android {
         versionName = "0.7.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
+        for (name in listOf("HOME_MUSIC_DEFAULT_SERVER", "HOME_MUSIC_PREVIOUS_SERVER")) {
+            buildConfigField("String", name, "\"${homeMusicOrigin(name)}\"")
+        }
     }
 
     buildTypes {
