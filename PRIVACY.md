@@ -30,11 +30,26 @@ is unencrypted, including metadata, token authentication and audio; use a dedica
 music password on a trusted LAN, or trusted HTTPS. Token authentication avoids
 sending the raw password but does not make HTTP confidential. No collection is
 uploaded, no audio is cached offline, and no public sharing endpoint is created.
-Android requests the album list when you open Home Music. Restoring a
+Android requests the album list when you open Home Music. Tapping the Kids
+shortcut requests the playlist names and the matching playlist’s tracks.
+The signed-in web player requests them when it opens Home. Restoring a
 paused private queue on the main screen does not start streaming. Opening
 an album or the full player, or starting playback, can request cover images.
 Private covers are kept in memory for the current login. Audio continues
 through the foreground playback service after you leave the screen.
+
+## Optional Kids videos
+
+The library operator can pair personal MP4 files with specific tracks in
+one account’s Kids playlist. The files stay on the operator’s server.
+Opening Kids on Android checks video availability at the same HTTPS origin
+using the Navidrome username and a salted authentication token. Watch requests
+a new video token scoped to the matching tracks. The player keeps it in memory
+for up to 30 minutes. The web player uses the existing signed-in session.
+Video requests include the song identifier, the selected version and byte
+ranges used to seek. The app does not save videos for offline use.
+Video pauses when you leave the app or hide the browser tab. Switching to
+Listen uses the usual audio queue and background playback behavior.
 
 ## Web player
 
