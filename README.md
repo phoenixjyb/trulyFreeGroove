@@ -51,8 +51,8 @@ Saved queues contain opaque library references, never authenticated URLs.
 The app restores up to 500 tracks around the current song. A restored private
 queue waits for Play before loading audio.
 Use HTTP only on trusted home Wi-Fi. For remote streaming, enter the final
-HTTPS URL with a certificate the phone trusts. The same HTTPS address opens
-Navidrome's sign-in page in a browser. The app does not cache audio offline.
+HTTPS URL with a certificate the phone trusts. With the hosted web player, the same
+address opens OpenGroove in a browser. Navidrome remains at `/app/`. The app does not cache audio offline.
 
 Personal Android builds can prefill the editable address by setting
 `HOME_MUSIC_DEFAULT_SERVER=https://music.example.org:9443` in the ignored
@@ -80,6 +80,8 @@ preview clips, or choose **Connect** to sign in to the configured Navidrome
 library. The player reads `OG_SERVER` or the ignored Android setting
 `HOME_MUSIC_DEFAULT_SERVER`. See the [web player guide](web/README.md)
 for configuration, the proxy-aware launcher, tests and session limits.
+[Hosted mode](web/README.md#hosted-mode) supports a shared HTTPS address
+for web and Android without changing the Android endpoint.
 
 ## Podcasts
 

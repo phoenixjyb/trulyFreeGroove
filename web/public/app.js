@@ -2,6 +2,9 @@ import { icon } from './icons.js'
 import { Queue, preview, samples, time } from './library.js'
 import { t, languages, setLanguage } from './labels.js'
 
+// Navidrome's native UI owns /api on the shared HTTPS origin.
+const hosted = location.protocol === 'https:'
+const apiRoot = hosted ? '/og-api/' : '/api/'
 const $ = (selector) => document.querySelector(selector)
 const audio = $('#audio'),
   modal = $('#modal'),
@@ -62,7 +65,7 @@ function cover(item, extra = '') {
         : `background-image:url(/art/albums.webp);background-size:300%;background-position:${(i % 3) * 50}% ${Math.floor(i / 3) * 50}%`
     inner = ''
   } else if (item?.coverArt) {
-    const url = '/api/cover?' + new URLSearchParams({ id: item.coverArt, size: 480 })
+    const url = apiRoot + 'cover?' + new URLSearchParams({ id: item.coverArt, size: 480 })
     inner += `<img alt="" loading="lazy" src="${esc(url)}">`
   }
   return `<span class="cover ${extra}" style="${style}">${inner}</span>`
@@ -82,7 +85,7 @@ function toast(key) {
 }
 async function api(endpoint, params = {}, post) {
   const res = await fetch(
-    '/api/' + endpoint + '?' + new URLSearchParams(params),
+    apiRoot + endpoint + '?' + new URLSearchParams(params),
     post
       ? {
           method: 'POST',
@@ -458,7 +461,7 @@ function loadCurrent(autoplay) {
 function prepare() {
   if (loaded || !queue.song) return
   audio.src = live()
-    ? '/api/stream?' + new URLSearchParams({ id: queue.song.id })
+    ? apiRoot + 'stream?' + new URLSearchParams({ id: queue.song.id })
     : '/audio/' + queue.song.id + '.mp3'
   loaded = true
 }
@@ -874,6 +877,7 @@ document.addEventListener('keydown', (e) => {
 async function start() {
   try {
     resetLibrary(await api('session'))
+    if (hosted && session.configured && !live()) accountDialog()
   } catch {
     content.innerHTML =
       empty('Could not reach the library. Check the server and try again.', 'server') +

@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { readFileSync, realpathSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { resolve } from 'node:path';
+import { isIP } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { HttpError, json, readLogin, serveStatic, setCommonHeaders } from './server/http.mjs';
 import { albumFields, mapList, navidromeOrigin, proxyMedia, requestMetadata, songFields } from './server/navidrome.mjs';
@@ -39,12 +40,25 @@ function requiredParam(params, name, max) {
   return value;
 }
 
-function readSessionId(req) {
-  return /(?:^|;\s*)og_session=([a-f0-9]{64})(?=;|$)/.exec(req.headers.cookie ?? '')?.[1];
+function hostedOrigin(value) {
+  if (!value) return null;
+  const url = new URL(value);
+  if (url.protocol !== 'https:' || url.origin !== value) {
+    throw new Error('OG_PUBLIC_ORIGIN must be an exact HTTPS origin, including any non-default port.');
+  }
+  return url;
 }
 
-function cookie(id, maxAge) {
-  return 'og_session=' + id + '; Max-Age=' + maxAge + '; Path=/; HttpOnly; SameSite=Strict';
+function readSessionId(req, hosted) {
+  const pattern = hosted ? /(?:^|;\s*)__Secure-og_session=([a-f0-9]{64})(?=;|$)/
+                         : /(?:^|;\s*)og_session=([a-f0-9]{64})(?=;|$)/;
+  return pattern.exec(req.headers.cookie ?? '')?.[1];
+}
+
+function cookie(id, maxAge, hosted) {
+  const prefix = hosted ? '__Secure-' : '';
+  const path = hosted ? '/og-api/; Secure' : '/';
+  return prefix + 'og_session=' + id + '; Max-Age=' + maxAge + '; Path=' + path + '; HttpOnly; SameSite=Strict';
 }
 
 async function browse(server, account, url, signal) {
@@ -78,11 +92,14 @@ const postRoutes = new Set(['/api/login', '/api/logout']);
 
 export function createWebServer({
   upstream = configuredServer(),
+  publicOrigin = process.env.OG_PUBLIC_ORIGIN,
   publicDirectory = staticRoot,
   sessionDuration = defaultSessionDuration,
 } = {}) {
   const server = navidromeOrigin(upstream);
-  const displayOrigin = server ? new URL(server).origin : undefined;
+  const hosted = hostedOrigin(publicOrigin);
+  if (hosted && !server) throw new Error('Hosted mode needs an explicit Navidrome server.');
+  const displayOrigin = hosted?.origin ?? (server ? new URL(server).origin : undefined);
   const publicPath = realpathSync(publicDirectory);
   const sessions = new Map();
   let loginAttempts = [];
@@ -103,18 +120,26 @@ export function createWebServer({
       const port = req.socket.localPort;
       const portSuffix = port === 80 ? '' : ':' + port;
       const host = req.headers.host?.toLowerCase();
-      if (host !== '127.0.0.1' + portSuffix && host !== 'localhost' + portSuffix) {
+      // The only listener is IPv4 loopback. Caddy preserves Host and replaces
+      // X-Forwarded-Proto. Forwarded-Host never determines our allowed origin.
+      if (hosted) {
+        if (host !== hosted.host || req.headers['x-forwarded-proto'] !== 'https') {
+          throw new HttpError(403, 'Use the configured HTTPS address.');
+        }
+      } else if (host !== '127.0.0.1' + portSuffix && host !== 'localhost' + portSuffix) {
         throw new HttpError(403, 'Open this server using its localhost address.');
       }
-      const origin = 'http://' + host;
+      const origin = hosted?.origin ?? 'http://' + host;
       if (!req.url?.startsWith('/') || req.url.startsWith('//') || req.url.includes('\\')) {
         throw new HttpError(400, 'Invalid request URL.');
       }
       const url = new URL(req.url, origin);
-      if (!url.pathname.startsWith('/api/')) {
+      const prefix = hosted ? '/og-api/' : '/api/';
+      if (!url.pathname.startsWith(prefix)) {
         await serveStatic(req, res, url.pathname, publicPath);
         return;
       }
+      if (hosted) url.pathname = '/api/' + url.pathname.slice(prefix.length);
       const fetchSite = req.headers['sec-fetch-site'];
       if (fetchSite === 'cross-site' || fetchSite === 'same-site' ||
           (req.headers.origin && req.headers.origin !== origin) ||
@@ -125,7 +150,7 @@ export function createWebServer({
       if (!method) throw new HttpError(404, 'API route not found.');
       if (method !== req.method) throw new HttpError(405, 'Method not allowed.', { Allow: method });
 
-      const sessionId = readSessionId(req);
+      const sessionId = readSessionId(req, hosted);
       let account = sessions.get(sessionId);
       if (account && account.expires <= Date.now()) {
         sessions.delete(sessionId);
@@ -137,15 +162,17 @@ export function createWebServer({
         });
       } else if (url.pathname === '/api/logout') {
         sessions.delete(sessionId);
-        json(res, { authenticated: false }, 200, { 'Set-Cookie': cookie('', 0) });
+        json(res, { authenticated: false }, 200, { 'Set-Cookie': cookie('', 0, hosted) });
       } else if (url.pathname === '/api/login') {
         if (!server) throw new HttpError(503, 'The Home Music server is not configured.');
         const now = Date.now();
-        loginAttempts = loginAttempts.filter(when => when > now - 60_000);
-        if (loginAttempts.length >= 10) {
+        const forwarded = req.headers['x-forwarded-for'];
+        const client = hosted && isIP(forwarded) ? forwarded : 'local';
+        loginAttempts = loginAttempts.filter(attempt => attempt.when > now - 60_000);
+        if (loginAttempts.length >= 100 || loginAttempts.filter(a => a.client === client).length >= 10) {
           throw new HttpError(429, 'Too many sign-in attempts. Try again in a minute.', { 'Retry-After': '60' });
         }
-        loginAttempts.push(now);
+        loginAttempts.push({ when: now, client });
         const credentials = await readLogin(req);
         await requestMetadata(server, 'ping', credentials, {}, abort.signal);
         expireSessions();
@@ -154,7 +181,7 @@ export function createWebServer({
         const id = randomBytes(32).toString('hex');
         sessions.set(id, { ...credentials, expires: Date.now() + sessionDuration });
         json(res, { authenticated: true, username: credentials.username }, 200, {
-          'Set-Cookie': cookie(id, Math.ceil(sessionDuration / 1000)),
+          'Set-Cookie': cookie(id, Math.ceil(sessionDuration / 1000), hosted),
         });
       } else {
         if (!account) throw new HttpError(401, 'Sign in to your Home Music account.');

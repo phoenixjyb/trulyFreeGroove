@@ -36,14 +36,18 @@ an album or the full player, or starting playback, can request cover images.
 Private covers are kept in memory for the current login. Audio continues
 through the foreground playback service after you leave the screen.
 
-## Local web player
+## Web player
 
-The web player runs on this computer. It serves a fictional preview library and
-original sample clips locally. When you choose Connect, the local process
-receives your playback username and password. It keeps them in memory for up
-to eight hours to generate Navidrome authentication tokens. Signing out ends
-that session. Stopping the server clears all sessions. The browser receives an
-HTTP-only session cookie and stores the interface language in local storage.
+The player can run on your computer or on the library operator’s Windows
+server behind HTTPS. Anyone who can reach the player can open the fictional
+preview library. Private albums, search, artwork and streams require sign-in.
+When you sign in, the player receives your Navidrome username and password
+through the local connection or the operator’s HTTPS proxy. It holds them in
+server memory for up to eight hours to generate Navidrome authentication
+tokens. Sign-out ends that session. Stopping the server clears all sessions.
+The browser receives an HTTP-only session cookie and stores the interface
+language in local storage. Hosted cookies require HTTPS. The hosted player
+uses the client IP address for short-lived sign-in rate limiting.
 
 The configured server receives authenticated requests for metadata, search,
 artwork and audio. An active browser session loads the library when you open
